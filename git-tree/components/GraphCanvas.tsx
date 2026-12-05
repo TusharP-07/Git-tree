@@ -2,12 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ReactFlow, {
-  applyNodeChanges,
   Background,
   MiniMap,
   type Node,
   type Edge,
-  type NodeChange,
   type ReactFlowInstance,
 } from "reactflow";
 import "reactflow/dist/style.css";
@@ -27,11 +25,8 @@ interface GraphCanvasProps {
 }
 
 const nodeTypes = { fileNode: FileNode };
-const REVEAL_STEP_MS = 80; // delay between each depth level appearing
 
 export default function GraphCanvas({ nodes, edges, mode, onNodeClick, activeFeature = "all", onFeatureChange }: GraphCanvasProps) {
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [visibleCount, setVisibleCount] = useState(0);
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
   const [hiddenExtensions, setHiddenExtensions] = useState<Set<string>>(new Set());
   const [selectedFlow, setSelectedFlow] = useState<DataFlow | null>(null);
@@ -88,101 +83,30 @@ export default function GraphCanvas({ nodes, edges, mode, onNodeClick, activeFea
     return layoutGraph(visibleTreeNodes, visibleEdges, "TB");
   }, [edges, visibleTreeNodeIds, visibleTreeNodes]);
 
-  const layoutKey = useMemo(
-    () => laidOutGraph.nodes.map((node) => `${node.id}:${node.position.x}:${node.position.y}`).join("|"),
-    [laidOutGraph.nodes]
-  );
-  const [interactiveNodes, setInteractiveNodes] = useState<Node<FileNodeData>[]>(() => laidOutGraph.nodes);
-
-  useEffect(() => {
-    const frame = requestAnimationFrame(() => setInteractiveNodes(laidOutGraph.nodes));
-    return () => cancelAnimationFrame(frame);
-  }, [layoutKey, laidOutGraph.nodes]);
-
   const displayedNodes = useMemo(
-    () => interactiveNodes.map((node) => ({
+    () => laidOutGraph.nodes.map((node) => ({
       ...node,
       data: {
         ...node.data,
         expanded: isTreeView && expandedFolders.has(node.id),
       },
     })),
-    [expandedFolders, interactiveNodes, isTreeView]
+    [expandedFolders, isTreeView, laidOutGraph.nodes]
   );
 
-  const layoutYByNodeId = useMemo(
-    () => new Map(laidOutGraph.nodes.map((node) => [node.id, node.position.y])),
-    [laidOutGraph.nodes]
-  );
-
-  // Keep the entrance animation tied to the generated layout, not a dragged position.
-  const sortedByDepth = useMemo(() => {
-    return [...displayedNodes].sort((a, b) => (layoutYByNodeId.get(a.id) ?? 0) - (layoutYByNodeId.get(b.id) ?? 0));
-  }, [displayedNodes, layoutYByNodeId]);
-
-  const depthLevels = useMemo(() => {
-    const levels: number[] = [];
-    sortedByDepth.forEach((n) => {
-      const layoutY = layoutYByNodeId.get(n.id) ?? 0;
-      if (!levels.includes(layoutY)) levels.push(layoutY);
-    });
-    return levels;
-  }, [layoutYByNodeId, sortedByDepth]);
-
+  // React Flow owns live positions. Replace them only when the layout changes.
   useEffect(() => {
-    if (depthLevels.length === 0) return;
+    flowRef.current?.setNodes(displayedNodes);
+  }, [displayedNodes]);
 
-    let level = 0;
-    let interval: ReturnType<typeof setInterval> | undefined;
-    const start = setTimeout(() => {
-      setVisibleCount(0);
-      interval = setInterval(() => {
-        level += 1;
-        setVisibleCount(level);
-        if (level >= depthLevels.length && interval) clearInterval(interval);
-      }, REVEAL_STEP_MS);
-    }, 0);
-
-    return () => {
-      clearTimeout(start);
-      if (interval) clearInterval(interval);
-    };
-  }, [depthLevels]);
-
-  const visibleDepths = useMemo(
-    () => new Set(depthLevels.slice(0, visibleCount)),
-    [depthLevels, visibleCount]
-  );
-
-  const animatedNodes = useMemo(
-    () =>
-      sortedByDepth
-        .filter((n) => visibleDepths.has(layoutYByNodeId.get(n.id) ?? 0))
-        .map((n) => ({
-          ...n,
-          style: {
-            ...(n.id === selectedId ? { outline: "2px solid #4F46E5" } : {}),
-            opacity: 1,
-            transition: "opacity 0.4s ease, transform 0.4s ease",
-          },
-          className: "animate-node-in",
-        })),
-    [layoutYByNodeId, sortedByDepth, visibleDepths, selectedId]
-  );
-
-  const visibleNodeIds = useMemo(
-    () => new Set(animatedNodes.map((n) => n.id)),
-    [animatedNodes]
-  );
-
-  const animatedEdges = useMemo(
+  const displayedEdges = useMemo(
     () =>
       laidOutGraph.edges
-        .filter((e) => visibleNodeIds.has(e.source) && visibleNodeIds.has(e.target))
         .map((e) => {
           const flow = e.data?.flow as DataFlow | undefined;
           return {
             ...e,
+            animated: false,
             className: "animate-edge-in",
             label: !isTreeView && flow ? flow.format : undefined,
             labelStyle: { fill: "#cbd5e1", fontSize: 10, fontWeight: 600 },
@@ -191,7 +115,7 @@ export default function GraphCanvas({ nodes, edges, mode, onNodeClick, activeFea
             labelBgBorderRadius: 4,
           };
         }),
-    [isTreeView, laidOutGraph.edges, visibleNodeIds]
+    [isTreeView, laidOutGraph.edges]
   );
 
   const handleNodeClick = useCallback(
@@ -205,7 +129,6 @@ export default function GraphCanvas({ nodes, edges, mode, onNodeClick, activeFea
         });
         return;
       }
-      setSelectedId(node.id);
       onNodeClick(node.data.fullPath);
     },
     [isTreeView, onNodeClick]
@@ -222,13 +145,10 @@ export default function GraphCanvas({ nodes, edges, mode, onNodeClick, activeFea
     });
   }, []);
   const resetLayout = useCallback(() => {
-    setInteractiveNodes(laidOutGraph.nodes);
+    flowRef.current?.setNodes(displayedNodes);
     setSelectedFlow(null);
     requestAnimationFrame(() => flowRef.current?.fitView({ padding: 0.25, duration: 300 }));
-  }, [laidOutGraph.nodes]);
-  const handleNodesChange = useCallback((changes: NodeChange[]) => {
-    setInteractiveNodes((current) => applyNodeChanges(changes, current));
-  }, []);
+  }, [displayedNodes]);
   const handleEdgeClick = useCallback((_event: React.MouseEvent, edge: Edge) => {
     setSelectedFlow((edge.data?.flow as DataFlow | undefined) ?? null);
   }, []);
@@ -242,7 +162,7 @@ export default function GraphCanvas({ nodes, edges, mode, onNodeClick, activeFea
   );
 
   return (
-    <div className="graph-surface h-full w-full overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl shadow-slate-950/5 dark:border-white/10 dark:bg-[#11172a] dark:shadow-black/30">
+    <div className="graph-surface h-full w-full overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl shadow-slate-950/5 dark:border-white/10 dark:bg-[#11172a] dark:shadow-black/30 [&_.react-flow__node.selected]:outline-2 [&_.react-flow__node.selected]:outline-indigo-600">
       <div className="absolute left-4 top-4 z-10 max-w-[calc(100%-2rem)] rounded-xl border border-slate-200 bg-white/95 px-3 py-2 shadow-lg backdrop-blur dark:border-white/10 dark:bg-slate-900/95">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
           <div>
@@ -307,11 +227,11 @@ export default function GraphCanvas({ nodes, edges, mode, onNodeClick, activeFea
       )}
       <ReactFlow
         key={`${mode}:${filterKey}`}
-        nodes={animatedNodes}
-        edges={animatedEdges}
+        defaultNodes={displayedNodes}
+        edges={displayedEdges}
+        deleteKeyCode={null}
         nodeTypes={nodeTypes}
         onNodeClick={handleNodeClick}
-        onNodesChange={handleNodesChange}
         onEdgeClick={handleEdgeClick}
         onInit={(instance) => { flowRef.current = instance; }}
         fitView
