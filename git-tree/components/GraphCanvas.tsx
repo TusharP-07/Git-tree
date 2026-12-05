@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ReactFlow, {
   Background,
+  MarkerType,
   MiniMap,
   type Node,
   type Edge,
@@ -11,7 +12,7 @@ import ReactFlow, {
 import "reactflow/dist/style.css";
 import { Maximize2, Move, RotateCcw, SlidersHorizontal, ZoomIn, ZoomOut } from "lucide-react";
 import FileNode from "./FileNode";
-import type { DataFlow, FileNodeData } from "@/types";
+import type { FileNodeData } from "@/types";
 import { layoutGraph } from "@/lib/layoutGraph";
 import { dependencyFeatureLabels, type DependencyFeature } from "@/lib/dependencyFeatures";
 
@@ -29,7 +30,7 @@ const nodeTypes = { fileNode: FileNode };
 export default function GraphCanvas({ nodes, edges, mode, onNodeClick, activeFeature = "all", onFeatureChange }: GraphCanvasProps) {
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
   const [hiddenExtensions, setHiddenExtensions] = useState<Set<string>>(new Set());
-  const [selectedFlow, setSelectedFlow] = useState<DataFlow | null>(null);
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const flowRef = useRef<ReactFlowInstance | null>(null);
   const isTreeView = mode === "tree";
 
@@ -100,23 +101,19 @@ export default function GraphCanvas({ nodes, edges, mode, onNodeClick, activeFea
   }, [displayedNodes]);
 
   const displayedEdges = useMemo(
-    () =>
-      laidOutGraph.edges
-        .map((e) => {
-          const flow = e.data?.flow as DataFlow | undefined;
-          return {
-            ...e,
-            animated: false,
-            className: "animate-edge-in",
-            label: !isTreeView && flow ? flow.format : undefined,
-            labelStyle: { fill: "#cbd5e1", fontSize: 10, fontWeight: 600 },
-            labelBgStyle: { fill: "#172033", fillOpacity: 0.96 },
-            labelBgPadding: [4, 2] as [number, number],
-            labelBgBorderRadius: 4,
-          };
-        }),
-    [isTreeView, laidOutGraph.edges]
+    () => laidOutGraph.edges.map((edge) => ({
+      ...edge,
+      animated: false,
+      className: "animate-edge-in",
+      ...(isTreeView ? {} : {
+        ariaLabel: `${edge.source} depends on ${edge.target}`,
+        markerEnd: { type: MarkerType.ArrowClosed, color: "#94a3b8" },
+        style: edge.id === selectedEdgeId ? { stroke: "#818cf8", strokeWidth: 2 } : undefined,
+      }),
+    })),
+    [isTreeView, laidOutGraph.edges, selectedEdgeId]
   );
+  const selectedEdge = laidOutGraph.edges.find((edge) => edge.id === selectedEdgeId);
 
   const handleNodeClick = useCallback(
     (_event: React.MouseEvent, node: Node<FileNodeData>) => {
@@ -146,12 +143,12 @@ export default function GraphCanvas({ nodes, edges, mode, onNodeClick, activeFea
   }, []);
   const resetLayout = useCallback(() => {
     flowRef.current?.setNodes(displayedNodes);
-    setSelectedFlow(null);
+    setSelectedEdgeId(null);
     requestAnimationFrame(() => flowRef.current?.fitView({ padding: 0.25, duration: 300 }));
   }, [displayedNodes]);
   const handleEdgeClick = useCallback((_event: React.MouseEvent, edge: Edge) => {
-    setSelectedFlow((edge.data?.flow as DataFlow | undefined) ?? null);
-  }, []);
+    if (!isTreeView) setSelectedEdgeId(edge.id);
+  }, [isTreeView]);
 
   const visibleExtensionCount = fileExtensions.filter((extension) => !hiddenExtensions.has(extension)).length;
   const filterKey = Array.from(hiddenExtensions).sort().join(",");
@@ -170,8 +167,11 @@ export default function GraphCanvas({ nodes, edges, mode, onNodeClick, activeFea
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
               {isTreeView
                 ? `Click a folder to show or hide its contents · ${visibleTreeNodes.length} of ${filteredNodes.length} filtered items visible`
-                : `${filteredNodes.length} of ${nodes.length} analyzed files · lines show detected imports`}
+                : `${filteredNodes.length} files · ${displayedEdges.length} detected imports`}
             </p>
+            {!isTreeView && <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+              Arrows point from the importing file to its dependency. Click an arrow for details.
+            </p>}
           </div>
           {isTreeView && (
             <div className="flex gap-1.5">
@@ -204,11 +204,11 @@ export default function GraphCanvas({ nodes, edges, mode, onNodeClick, activeFea
             </div>
           </details>
         )}
-        {!isTreeView && featureOptions.length > 1 && onFeatureChange && (
+        {!isTreeView && featureOptions.length > 0 && onFeatureChange && (
           <div className="mt-2 flex max-w-full gap-1 overflow-x-auto border-t border-slate-200 pt-2 dark:border-white/10">
-            <button type="button" onClick={() => onFeatureChange("all")} className={`shrink-0 rounded-md px-2 py-1 text-[10px] font-semibold ${activeFeature === "all" ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-white/10 dark:text-slate-200"}`}>All features</button>
+            <button type="button" aria-pressed={activeFeature === "all"} onClick={() => onFeatureChange("all")} className={`shrink-0 rounded-md px-2 py-1 text-[10px] font-semibold ${activeFeature === "all" ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-white/10 dark:text-slate-200"}`}>All files</button>
             {featureOptions.map((feature) => (
-              <button key={feature} type="button" onClick={() => onFeatureChange(feature)} className={`shrink-0 rounded-md px-2 py-1 text-[10px] font-semibold ${activeFeature === feature ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-white/10 dark:text-slate-200"}`}>{dependencyFeatureLabels[feature]}</button>
+              <button key={feature} type="button" aria-pressed={activeFeature === feature} onClick={() => onFeatureChange(feature)} className={`shrink-0 rounded-md px-2 py-1 text-[10px] font-semibold ${activeFeature === feature ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-white/10 dark:text-slate-200"}`}>{dependencyFeatureLabels[feature]}</button>
             ))}
           </div>
         )}
@@ -220,9 +220,24 @@ export default function GraphCanvas({ nodes, edges, mode, onNodeClick, activeFea
           <span className="ml-1 inline-flex items-center gap-1 text-[10px] text-slate-500 dark:text-slate-400"><Move size={12} /> Drag nodes to arrange them</span>
         </div>
       </div>
-      {selectedFlow && (
-        <div className="absolute bottom-4 left-4 z-10 max-w-sm rounded-xl border border-indigo-400/25 bg-[#11172a]/95 p-3 text-xs text-slate-200 shadow-2xl shadow-black/30 backdrop-blur">
-          <div className="flex items-start justify-between gap-3"><div><p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-indigo-300">Dependency format</p><p className="mt-1 font-semibold text-white">{selectedFlow.format}</p><p className="mt-1.5 leading-relaxed text-slate-300">{selectedFlow.detail}</p><p className="mt-2 text-[10px] uppercase tracking-wide text-slate-500">{selectedFlow.transport} · {selectedFlow.confidence}</p></div><button type="button" onClick={() => setSelectedFlow(null)} aria-label="Close flow details" className="rounded p-0.5 text-slate-400 hover:bg-white/10 hover:text-white">×</button></div>
+      {!isTreeView && displayedEdges.length === 0 && (
+        <p role="status" className="pointer-events-none absolute bottom-4 left-4 z-10 max-w-[calc(100%-2rem)] rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-700 dark:bg-slate-900 dark:text-slate-300">
+          {filteredNodes.length === 0
+            ? "No supported source files were found in this view."
+            : "No imports were detected between the files in this view."}
+        </p>
+      )}
+      {!isTreeView && selectedEdge && (
+        <div aria-label="Dependency details" role="region" className="absolute bottom-4 left-4 z-10 w-[calc(100%-2rem)] max-w-sm rounded-xl border border-indigo-400/25 bg-[#11172a]/95 p-3 text-xs text-slate-200 shadow-2xl shadow-black/30 backdrop-blur">
+          <div className="flex items-start justify-between gap-3">
+            <p className="font-semibold text-indigo-300">Detected import</p>
+            <button type="button" onClick={() => setSelectedEdgeId(null)} aria-label="Close dependency details" className="rounded px-1 text-slate-400 hover:bg-white/10 hover:text-white">×</button>
+          </div>
+          <dl className="mt-2 space-y-2 break-all">
+            <div><dt className="text-slate-400">Importing file</dt><dd>{selectedEdge.source}</dd></div>
+            <div><dt className="text-slate-400">Depends on</dt><dd>{selectedEdge.target}</dd></div>
+          </dl>
+          <p className="mt-3 text-slate-400">Runtime payload format is unknown from the import alone.</p>
         </div>
       )}
       <ReactFlow
@@ -233,6 +248,7 @@ export default function GraphCanvas({ nodes, edges, mode, onNodeClick, activeFea
         nodeTypes={nodeTypes}
         onNodeClick={handleNodeClick}
         onEdgeClick={handleEdgeClick}
+        onPaneClick={() => setSelectedEdgeId(null)}
         onInit={(instance) => { flowRef.current = instance; }}
         fitView
         fitViewOptions={{ padding: 0.25 }}
