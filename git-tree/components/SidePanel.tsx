@@ -3,6 +3,7 @@
 import { useEffect, useState, useRef } from "react";
 import { getCachedSummary, setCachedSummary } from "@/lib/cache";
 import { useChat } from "@ai-sdk/react";
+import { isToolUIPart } from "ai";
 import { signIn } from "next-auth/react";
 import FadeContent from "@/components/FadeContent";
 import { MessageSquare, FileText, Send, X, Bot, User, Sparkles } from "lucide-react";
@@ -25,9 +26,7 @@ export default function SidePanel({ filePath, owner, repo, onClose, isOpen }: Si
   const [isClosing, setIsClosing] = useState(false);
 
   const { messages, sendMessage, status, error: chatError } = useChat({
-    // @ts-expect-error type mismatch
-    api: "/api/chat",
-    body: { owner, repo },
+    id: `${owner}/${repo}`,
   });
   
   const chatLoading = status === "streaming" || status === "submitted";
@@ -40,8 +39,7 @@ export default function SidePanel({ filePath, owner, repo, onClose, isOpen }: Si
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!input.trim()) return;
-    // @ts-expect-error type mismatch
-    sendMessage({ content: input, role: "user" });
+    void sendMessage({ text: input.trim() }, { body: { owner, repo } });
     setInput("");
   };
 
@@ -188,11 +186,9 @@ export default function SidePanel({ filePath, owner, repo, onClose, isOpen }: Si
                   </div>
                   <div className={`flex flex-col text-sm ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
                     <div className={`rounded-2xl px-4 py-2 leading-relaxed shadow-sm ${m.role === 'user' ? 'bg-indigo-600 text-white shadow-indigo-500/15' : 'bg-slate-100 text-slate-800 dark:bg-white/5 dark:text-slate-200'}`}>
-                      {/* @ts-expect-error type mismatch */}
-                      {m.content || (
+                      {m.parts.filter((part) => part.type === "text").map((part) => part.text).join("") || (
                         <span className="italic opacity-60">
-                          {/* @ts-expect-error type mismatch */}
-                          {m.toolInvocations ? "Exploring repository..." : "Thinking..."}
+                          {m.parts.some(isToolUIPart) ? "Exploring repository..." : "Thinking..."}
                         </span>
                       )}
                     </div>

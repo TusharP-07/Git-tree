@@ -49,18 +49,16 @@ export function getChatTools(owner: string, repo: string, accessToken?: string) 
   return {
     listFiles: tool({
       description: "List the files and directories inside a specific path of the repository. Use this to explore the repository structure before reading specific files.",
-      parameters: z.object({
+      inputSchema: z.object({
         path: z.string().describe("The directory path to list files for. Use an empty string '' for the root directory of the repository."),
       }),
-      // @ts-expect-error type mismatch
       execute: async ({ path }: { path: string }) => await executeListFiles(owner, repo, path, accessToken),
     }),
     getFileContent: tool({
       description: "Get the raw text content of a specific file in the repository. Use this to read the code or documentation inside a file.",
-      parameters: z.object({
+      inputSchema: z.object({
         path: z.string().describe("The exact file path to fetch the content for (e.g., 'src/index.ts')."),
       }),
-      // @ts-expect-error type mismatch
       execute: async ({ path }: { path: string }) => {
         try {
           const content = await fetchFileContent(owner, repo, path, accessToken);

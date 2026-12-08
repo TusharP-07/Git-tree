@@ -76,10 +76,13 @@ ${truncated}`;
     });
 
     if (!openAiRes.ok) {
-      const errText = await openAiRes.text();
-      console.error("OpenAI API error:", errText);
+      const failure = await openAiRes.json().catch(() => null);
+      const code = failure?.error?.code;
+      console.error("OpenAI summary request failed:", { status: openAiRes.status, code });
       return NextResponse.json(
-        { error: "AI summary generation failed" },
+        { error: openAiRes.status === 401
+          ? "AI summaries are unavailable because the server's OpenAI credentials were rejected."
+          : "AI summary generation failed" },
         { status: 502 }
       );
     }
