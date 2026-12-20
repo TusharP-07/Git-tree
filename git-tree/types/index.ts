@@ -3,6 +3,7 @@ export interface GitTreeItem {
   type: "blob" | "tree";
   sha: string;
   size?: number;
+  mode?: string;
 }
 
 export interface FileNodeData {

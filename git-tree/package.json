@@ -7,7 +7,7 @@
     "build": "next build --webpack",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --test tests/phase-0.test.mjs",
+    "test": "node --test tests/phase-0.test.mjs tests/phase-1.test.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

@@ -1,4 +1,5 @@
 import type { GitTreeItem } from "@/types";
+import type { HistoryEntry, HistoryKind, HistoryPage } from "@/types/repository";
 import { isSafeRepositoryPath, isValidRepository, isValidRevision } from "@/lib/validation";
 
 const GITHUB_API = "https://api.github.com";
@@ -57,6 +58,41 @@ export interface RepositoryTreeResult extends RepositoryRevision {
 const REDIS_CACHE_TTL = 3600;
 const MAX_CACHED_CONTENT_CHARS = 250_000;
 const SHA_PATTERN = /^[a-f0-9]{40}$/i;
+
+export function isHistoryKind(value: unknown): value is HistoryKind {
+  return value === "commits" || value === "branches" || value === "tags" || value === "releases";
+}
+
+export async function fetchRepoHistory(
+  owner: string, repo: string, kind: HistoryKind, page: number, token?: string
+): Promise<HistoryPage> {
+  if (!isHistoryKind(kind) || !Number.isInteger(page) || page < 1 || page > 1000) {
+    throw new Error("Invalid history request");
+  }
+  const query = new URLSearchParams({ per_page: "20", page: String(page) });
+  const response = await fetch(`${repositoryUrl(owner, repo)}/${kind}?${query}`, githubFetchOptions(headersFor(token), token));
+  if (!response.ok) throw new Error(`Could not load ${kind} (${response.status})`);
+  const data = await response.json();
+  if (!Array.isArray(data)) throw new Error("GitHub returned invalid repository history");
+  const entries: HistoryEntry[] = [];
+  for (const item of data) {
+    if (!item || typeof item !== "object") continue;
+    if (kind === "commits") {
+      if (typeof item.sha !== "string" || !SHA_PATTERN.test(item.sha)) continue;
+      const message = typeof item.commit?.message === "string" ? item.commit.message.split("\n")[0].slice(0, 200) : "Commit";
+      entries.push({ id: item.sha, ref: item.sha, label: message, detail: item.sha.slice(0, 7), date: item.commit?.committer?.date });
+    } else if (kind === "releases") {
+      if (item.draft || typeof item.tag_name !== "string" || !isValidRevision(`tags/${item.tag_name}`)) continue;
+      entries.push({ id: String(item.id), ref: `tags/${item.tag_name}`, label: typeof item.name === "string" && item.name ? item.name.slice(0, 200) : item.tag_name, detail: item.tag_name, date: item.published_at ?? undefined });
+    } else {
+      if (typeof item.name !== "string" || typeof item.commit?.sha !== "string" || !SHA_PATTERN.test(item.commit.sha)) continue;
+      // Pin branches and tags to the commit returned by the history response.
+      entries.push({ id: item.name, ref: item.commit.sha, label: item.name, detail: item.commit.sha.slice(0, 7) });
+    }
+  }
+  const nextPage = page < 1000 && /rel="next"/.test(response.headers.get("link") ?? "") ? page + 1 : null;
+  return { entries, nextPage };
+}
 
 function headersFor(accessToken?: string, accept = "application/vnd.github+json") {
   const headers: Record<string, string> = { Accept: accept };

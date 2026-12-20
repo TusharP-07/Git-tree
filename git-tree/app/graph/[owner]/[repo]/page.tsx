@@ -9,6 +9,8 @@ import LoadingSpinner from "@/components/LoadingSpinner";
 import ModeToggle from "@/components/ModeToggle";
 import Navbar from "@/components/Navbar";
 import SidePanel from "@/components/SidePanel";
+import RevisionPicker from "@/components/RevisionPicker";
+import SnapshotPanel from "@/components/SnapshotPanel";
 import { buildTreeGraph } from "@/lib/buildTree";
 import type { DataFlow, FileNodeData, GitTreeItem } from "@/types";
 import type { DependencyFeature } from "@/lib/dependencyFeatures";
@@ -35,10 +37,28 @@ export default function GraphPage() {
   const { data: session, status } = useSession();
   if (status === "loading") return <LoadingSpinner text="Loading repository..." />;
   const scope = session?.user?.id || session?.user?.email || status;
-  return <RepositoryWorkspace key={JSON.stringify([owner, repo, scope])} owner={owner} repo={repo} />;
+  return <RepositoryScope key={JSON.stringify([owner, repo, scope])} owner={owner} repo={repo} />;
 }
 
-function RepositoryWorkspace({ owner, repo }: { owner: string; repo: string }) {
+function RepositoryScope({ owner, repo }: { owner: string; repo: string }) {
+  const [selection, setSelection] = useState<{ ref?: string; label: string; generation: number }>({ label: "Default branch", generation: 0 });
+  return <RepositoryWorkspace
+    key={selection.generation}
+    owner={owner}
+    repo={repo}
+    initialRef={selection.ref}
+    selectionLabel={selection.label}
+    onSelectRevision={(ref, label) => setSelection(current => ({ ref, label: label ?? "Default branch", generation: current.generation + 1 }))}
+  />;
+}
+
+function RepositoryWorkspace({ owner, repo, initialRef, selectionLabel, onSelectRevision }: {
+  owner: string;
+  repo: string;
+  initialRef?: string;
+  selectionLabel: string;
+  onSelectRevision: (ref?: string, label?: string) => void;
+}) {
   const [revision, setRevision] = useState<string>();
   const [mode, setMode] = useState<"tree" | "dependency">("tree");
   const [nodes, setNodes] = useState<Node<FileNodeData>[]>([]);
@@ -71,7 +91,8 @@ function RepositoryWorkspace({ owner, repo }: { owner: string; repo: string }) {
 
       try {
         const query = new URLSearchParams({ owner, repo });
-        if (revision) query.set("ref", revision);
+        const ref = revision ?? initialRef;
+        if (ref) query.set("ref", ref);
         const response = await fetch(mode === "tree" ? `/api/tree?${query}` : `/api/deps?${query}`, {
           signal: controller.signal,
         });
@@ -124,7 +145,7 @@ function RepositoryWorkspace({ owner, repo }: { owner: string; repo: string }) {
 
     void loadGraph();
     return () => controller.abort();
-  }, [owner, repo, mode, graphs, revision]);
+  }, [owner, repo, mode, graphs, revision, initialRef]);
 
   const handleNodeClick = useCallback((path: string) => {
     setSelectedFile(path);
@@ -140,8 +161,10 @@ function RepositoryWorkspace({ owner, repo }: { owner: string; repo: string }) {
           <h2 className="truncate text-sm font-semibold text-slate-800 dark:text-slate-100">{owner}/{repo}</h2>
           {revision && <span className="font-mono text-xs text-slate-500 dark:text-slate-400" title={revision}>Commit {revision.slice(0, 7)}</span>}
         </div>
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+          <RevisionPicker owner={owner} repo={repo} label={selectionLabel} onSelect={onSelectRevision} />
           <ModeToggle mode={mode} onChange={(nextMode) => { setMode(nextMode); setActiveFeature("all"); }} />
+          <SnapshotPanel key={revision ?? "loading"} owner={owner} repo={repo} revision={revision} />
           <button 
             disabled={!revision}
             onClick={() => {
