@@ -5,9 +5,9 @@ import { fetchRepoTree, fetchFileContent } from "./github";
 const MAX_CHAT_FILE_CHARS = 6_000;
 const MAX_CHAT_TREE_ENTRIES = 200;
 
-export async function executeListFiles(owner: string, repo: string, path: string, accessToken?: string) {
+export async function executeListFiles(owner: string, repo: string, path: string, accessToken?: string, ref?: string) {
   try {
-    const { tree } = await fetchRepoTree(owner, repo, accessToken);
+    const { tree } = await fetchRepoTree(owner, repo, accessToken, ref);
     
     // Normalize path to not have trailing slashes, except empty string
     const normalizedPath = path.endsWith("/") ? path.slice(0, -1) : path;
@@ -45,25 +45,23 @@ export async function executeListFiles(owner: string, repo: string, path: string
   }
 }
 
-export function getChatTools(owner: string, repo: string, accessToken?: string) {
+export function getChatTools(owner: string, repo: string, accessToken?: string, ref?: string) {
   return {
     listFiles: tool({
       description: "List the files and directories inside a specific path of the repository. Use this to explore the repository structure before reading specific files.",
-      parameters: z.object({
+      inputSchema: z.object({
         path: z.string().describe("The directory path to list files for. Use an empty string '' for the root directory of the repository."),
       }),
-      // @ts-expect-error type mismatch
-      execute: async ({ path }: { path: string }) => await executeListFiles(owner, repo, path, accessToken),
+      execute: async ({ path }: { path: string }) => await executeListFiles(owner, repo, path, accessToken, ref),
     }),
     getFileContent: tool({
       description: "Get the raw text content of a specific file in the repository. Use this to read the code or documentation inside a file.",
-      parameters: z.object({
+      inputSchema: z.object({
         path: z.string().describe("The exact file path to fetch the content for (e.g., 'src/index.ts')."),
       }),
-      // @ts-expect-error type mismatch
       execute: async ({ path }: { path: string }) => {
         try {
-          const content = await fetchFileContent(owner, repo, path, accessToken);
+          const content = await fetchFileContent(owner, repo, path, accessToken, ref);
           return content.length > MAX_CHAT_FILE_CHARS
             ? `${content.slice(0, MAX_CHAT_FILE_CHARS)}\n\n[File truncated for chat.]`
             : content;

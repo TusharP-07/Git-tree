@@ -1,11 +1,12 @@
 import { openai } from "@ai-sdk/openai";
-import { stepCountIs, streamText } from "ai";
+import { convertToModelMessages, safeValidateUIMessages, stepCountIs, streamText } from "ai";
 import { getChatTools } from "@/lib/tools";
 import { auth } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getPersistentUserIdentifier, getRateLimitIdentifier } from "@/lib/request-identity";
-import { isValidRepository } from "@/lib/validation";
+import { isValidRepository, isValidRevision } from "@/lib/validation";
+import { resolveRepoRevision } from "@/lib/github";
 import { supabase } from "@/lib/supabase";
 
 // Allow streaming responses up to 30 seconds
@@ -22,9 +23,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Chat request is too large" }, { status: 413 });
     }
 
-    const { messages, owner, repo } = await req.json();
+    const { messages, owner, repo, ref } = await req.json();
 
-    if (!owner || !repo || !isValidRepository(owner, repo)) {
+    if (typeof owner !== "string" || typeof repo !== "string" || !isValidRepository(owner, repo) || (ref !== undefined && !isValidRevision(ref))) {
       return NextResponse.json({ error: "Invalid repository parameters" }, { status: 400 });
     }
 
@@ -50,9 +51,16 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "AI features are not configured" }, { status: 503 });
     }
 
+    const revision = await resolveRepoRevision(owner, repo, accessToken, ref);
+    const tools = getChatTools(owner, repo, accessToken, revision.commitSha);
+    const validated = await safeValidateUIMessages({ messages, tools });
+    if (!validated.success || validated.data.length === 0) {
+      return NextResponse.json({ error: "Invalid messages format" }, { status: 400 });
+    }
+
     const result = streamText({
       model: openai("gpt-6-luna"),
-      messages,
+      messages: await convertToModelMessages(validated.data, { tools, ignoreIncompleteToolCalls: true }),
       maxOutputTokens: MAX_CHAT_OUTPUT_TOKENS,
       stopWhen: stepCountIs(MAX_CHAT_STEPS),
       providerOptions: {
@@ -61,12 +69,12 @@ export async function POST(req: NextRequest) {
           store: false,
         },
       },
-      system: `You are an AI coding assistant helping a developer understand the ${owner}/${repo} repository. 
+      system: `You are an AI coding assistant helping a developer understand the ${owner}/${repo} repository at commit ${revision.commitSha}.
 You can use tools to explore the file tree and read file contents to answer their questions.
 Always give concise, accurate answers. Do not guess what's inside a file without reading it if you are asked a specific question.`,
-      tools: getChatTools(owner, repo, accessToken),
+      tools,
       async onFinish({ text }) {
-        if (!supabase) return; // Fail open if supabase is missing
+        if (!supabase || !session?.user || historyUserId === "anonymous") return;
         
         try {
           // Append the AI's final response to the conversation history
@@ -87,7 +95,12 @@ Always give concise, accurate answers. Do not guess what's inside a file without
       }
     });
 
-    return (result as unknown as { toDataStreamResponse: () => Response }).toDataStreamResponse();
+    return result.toUIMessageStreamResponse({
+      onError(error) {
+        console.error("Chat generation failed:", error instanceof Error ? error.name : "Unknown error");
+        return "Chat could not generate a response. Please try again.";
+      },
+    });
   } catch (error) {
     console.error("Chat API error:", error);
     return NextResponse.json({ error: "An error occurred during chat" }, { status: 500 });

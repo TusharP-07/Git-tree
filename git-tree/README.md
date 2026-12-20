@@ -23,7 +23,7 @@ For a multi-instance production deployment, set `UPSTASH_REDIS_REST_URL` and `UP
 ## Limits
 
 - GitHub can truncate very large repository trees. RepoGraph displays a warning when that happens.
-- Dependency analysis currently examines at most 60 source files and tells the user when the result is incomplete.
+- Dependency analysis examines up to 40 source files for anonymous users (to leave GitHub API rate-limit headroom) and 60 for authenticated users. The graph reports actual successful reads and incomplete coverage.
 - Dependency parsing supports JavaScript, TypeScript, JSX, TSX, and common Python import styles. Complex build aliases and language-specific edge cases may not be represented.
 
 ## Verification
@@ -32,7 +32,17 @@ Run these before deployment:
 
 ```bash
 npm run lint
+npm run typecheck
+npm test
 npm run build
 ```
 
 `npm run build` uses webpack because the current Turbopack build path can fail while processing React Flow's stylesheet. This does not change the runtime deployment model.
+
+## Phase 0: revision-aware analysis
+
+- The tree and dependency APIs accept an optional `ref` (branch, tag or commit SHA). Both return a resolved `commitSha`.
+- A workspace pins the first loaded commit, including subsequent modes, summaries and chat. Reload the workspace to pick up a newer default-branch snapshot.
+- Public tree cache entries are keyed by tree SHA; file content by commit and path; parsed imports by blob SHA and path. Import targets are resolved again against each snapshot's file paths.
+- Authenticated GitHub responses bypass shared caches. The summary panel only caches within the current mounted user/repository/commit workspace, not in localStorage.
+- Automated tests mock GitHub and Redis; they require no credentials or network access.

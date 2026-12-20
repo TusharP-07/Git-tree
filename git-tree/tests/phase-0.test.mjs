@@ -1,0 +1,141 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+import ts from "typescript";
+
+// Load the real TypeScript modules without Next.js, external services or additional dependencies.
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const require = createRequire(import.meta.url);
+const cachedModules = new Map();
+const cache = new Map();
+let cacheReads = 0;
+let cacheWrites = 0;
+function load(relative) {
+  const file = resolve(root, relative);
+  if (file === resolve(root, "lib/redis.ts")) return { redis: {
+    async get(key) { cacheReads++; return cache.get(key) ?? null; },
+    async setex(key, _ttl, value) { cacheWrites++; cache.set(key, value); },
+  }};
+  if (cachedModules.has(file)) return cachedModules.get(file).exports;
+  const loaded = { exports: {} };
+  cachedModules.set(file, loaded);
+  const compiled = ts.transpileModule(readFileSync(file, "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const localRequire = spec => spec.startsWith("@/")
+    ? load(spec.slice(2) + ".ts")
+    : spec.startsWith(".") ? load(resolve(dirname(file), spec + ".ts")) : require(spec);
+  new Function("require", "module", "exports", compiled)(localRequire, loaded, loaded.exports);
+  return loaded.exports;
+}
+
+const { isValidRevision, isValidRepository } = load("lib/validation.ts");
+const { fetchRepoTree, fetchFileContent } = load("lib/github.ts");
+const { analyzeDependencies } = load("lib/analyzeDependencies.ts");
+const a = "a".repeat(40), b = "b".repeat(40), treeA = "c".repeat(40), treeB = "d".repeat(40);
+const files = [
+  { path: "src/main.ts", type: "blob", sha: "e".repeat(40) },
+  { path: "src/helper.ts", type: "blob", sha: "f".repeat(40) },
+];
+const snapshot = { commitSha: a, treeSha: treeA, tree: files, truncated: false };
+let calls = [];
+let failPath = "";
+let nextCommit = a;
+const originalFetch = globalThis.fetch;
+function setup() {
+  cache.clear(); cacheReads = 0; cacheWrites = 0; calls = []; failPath = ""; nextCommit = a;
+  globalThis.fetch = async (input, options) => {
+    const url = new URL(input);
+    calls.push({ url, options });
+    if (url.pathname.endsWith("/repos/owner/repo")) return Response.json({ default_branch: "main" });
+    if (url.pathname.includes("/commits/")) {
+      const ref = decodeURIComponent(url.pathname.split("/commits/")[1]);
+      const sha = ref === "main" ? nextCommit : ref === "release/v2" ? b : ref;
+      return Response.json({ sha, commit: { tree: { sha: sha === a ? treeA : treeB } } });
+    }
+    if (url.pathname.includes("/git/trees/")) return Response.json({ tree: files, truncated: false });
+    if (url.pathname.includes("/contents/")) {
+      if (failPath && url.pathname.endsWith(failPath)) return new Response("", { status: 403 });
+      return new Response(url.pathname.endsWith("main.ts") ? 'import { x } from "./helper";' : '');
+    }
+    throw new Error("Unexpected request");
+  };
+}
+test.after(() => { globalThis.fetch = originalFetch; });
+
+test("revision validation accepts branch/tag/SHA and rejects traversal", () => {
+  for (const ref of ["main", "release/v2", "tags/v1", a]) assert.equal(isValidRevision(ref), true);
+  for (const ref of [null, "", "../main", "x//y", "a?ref=b", "a\\b", "a#x", "foo.lock"]) assert.equal(isValidRevision(ref), false);
+  assert.equal(isValidRepository("owner", ".."), false);
+});
+
+test("default and explicit references resolve to immutable commit/tree IDs", async () => {
+  setup();
+  const first = await fetchRepoTree("owner", "repo");
+  assert.equal(first.commitSha, a);
+  assert.equal(first.treeSha, treeA);
+  assert.ok(calls.some(c => c.url.pathname.endsWith("/git/trees/" + treeA)));
+  nextCommit = b;
+  assert.equal((await fetchRepoTree("owner", "repo")).commitSha, b);
+  assert.equal((await fetchRepoTree("owner", "repo", undefined, "release/v2")).commitSha, b);
+});
+
+test("file reads are pinned and empty content is cached", async () => {
+  setup();
+  assert.equal(await fetchFileContent("owner", "repo", "src/helper.ts", undefined, a), "");
+  assert.equal(await fetchFileContent("owner", "repo", "src/helper.ts", undefined, a), "");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url.searchParams.get("ref"), a);
+  await fetchFileContent("owner", "repo", "src/helper.ts", undefined, b);
+  assert.equal(calls.length, 2);
+});
+
+test("unchanged blob imports are reused but resolved against the new snapshot", async () => {
+  setup();
+  const initial = await analyzeDependencies("owner", "repo", snapshot);
+  assert.deepEqual(initial.edges, [{ source: "src/main.ts", target: "src/helper.ts" }]);
+  assert.equal(initial.analyzedFiles, 2);
+  const before = calls.length;
+  const later = await analyzeDependencies("owner", "repo", { ...snapshot, commitSha: b, tree: [files[0]] });
+  assert.equal(calls.length, before);
+  assert.deepEqual(later.edges, []);
+  assert.equal(later.commitSha, b);
+});
+
+test("authenticated requests bypass shared caches even if a public entry exists", async () => {
+  setup();
+  await analyzeDependencies("owner", "repo", snapshot);
+  const reads = cacheReads, writes = cacheWrites, before = calls.length;
+  await analyzeDependencies("owner", "repo", snapshot, "private-test-token");
+  await fetchRepoTree("owner", "repo", "private-test-token", a);
+  assert.equal(cacheReads, reads);
+  assert.equal(cacheWrites, writes);
+  assert.ok(calls.slice(before).every(c => c.options.cache === "no-store" && c.options.headers.Authorization === "Bearer private-test-token"));
+});
+
+test("failed file reads reduce coverage and are retried rather than cached", async () => {
+  setup();
+  failPath = "helper.ts";
+  const result = await analyzeDependencies("owner", "repo", snapshot);
+  assert.equal(result.analyzedFiles, 1);
+  assert.equal(result.failedFiles, 1);
+  failPath = "";
+  const later = await analyzeDependencies("owner", "repo", snapshot);
+  assert.equal(later.analyzedFiles, 2);
+  assert.equal(later.failedFiles, 0);
+});
+
+test("public and authenticated analysis stop at their configured bounds", async () => {
+  setup();
+  const many = Array.from({ length: 70 }, (_, i) => ({ path: `src/file${i}.ts`, type: "blob", sha: i.toString(16).padStart(40, "0") }));
+  const big = { ...snapshot, tree: many };
+  const publicResult = await analyzeDependencies("owner", "repo", big);
+  assert.equal(publicResult.nodes.length, 40);
+  assert.equal(publicResult.totalSourceFiles, 70);
+  const authResult = await analyzeDependencies("owner", "repo", big, "test-token");
+  assert.equal(authResult.nodes.length, 60);
+});
+

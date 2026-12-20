@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState, useRef } from "react";
-import { getCachedSummary, setCachedSummary } from "@/lib/cache";
 import { useChat } from "@ai-sdk/react";
+import { isToolUIPart } from "ai";
 import { signIn } from "next-auth/react";
 import FadeContent from "@/components/FadeContent";
 import { MessageSquare, FileText, Send, X, Bot, User, Sparkles } from "lucide-react";
@@ -11,37 +11,42 @@ interface SidePanelProps {
   filePath: string | null;
   owner: string;
   repo: string;
+  revision?: string;
   onClose: () => void;
   isOpen: boolean;
 }
 
-export default function SidePanel({ filePath, owner, repo, onClose, isOpen }: SidePanelProps) {
+export default function SidePanel({ filePath, owner, repo, revision, onClose, isOpen }: SidePanelProps) {
   const [summary, setSummary] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [needsGitHubLogin, setNeedsGitHubLogin] = useState(false);
-  const [activeTab, setActiveTab] = useState<"summary" | "chat">("chat");
+  const [tabOverride, setTabOverride] = useState<{ path: string | null; tab: "summary" | "chat" } | null>(null);
+  const activeTab = tabOverride?.path === filePath ? tabOverride.tab : filePath ? "summary" : "chat";
+  const setActiveTab = (tab: "summary" | "chat") => setTabOverride({ path: filePath, tab });
+  const summaryCache = useRef(new Map<string, string>());
   const [input, setInput] = useState("");
   const [isClosing, setIsClosing] = useState(false);
 
   const { messages, sendMessage, status, error: chatError } = useChat({
-    // @ts-expect-error type mismatch
-    api: "/api/chat",
-    body: { owner, repo },
+    id: `${owner}/${repo}/${revision ?? "latest"}`,
   });
   
   const chatLoading = status === "streaming" || status === "submitted";
 
   const closePanel = () => {
     setIsClosing(true);
-    window.setTimeout(onClose, 180);
+    window.setTimeout(() => {
+      setIsClosing(false);
+      setTabOverride(null);
+      onClose();
+    }, 180);
   };
 
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!input.trim()) return;
-    // @ts-expect-error type mismatch
-    sendMessage({ content: input, role: "user" });
+    void sendMessage({ text: input.trim() }, { body: { owner, repo, ref: revision } });
     setInput("");
   };
 
@@ -54,31 +59,21 @@ export default function SidePanel({ filePath, owner, repo, onClose, isOpen }: Si
     }
   }, [messages, chatLoading]);
 
-  // Handle opening logic
-  useEffect(() => {
-    if (filePath) setActiveTab("summary");
-    else if (isOpen) setActiveTab("chat");
-  }, [filePath, isOpen]);
-
-  useEffect(() => {
-    if (isOpen) setIsClosing(false);
-  }, [isOpen]);
-
   // Load summary logic
   useEffect(() => {
-    if (!filePath || activeTab !== "summary") return;
+    if (!isOpen || !filePath || activeTab !== "summary") return;
     const controller = new AbortController();
-    const cacheKey = `${owner}/${repo}/${filePath}`;
-
+    const cacheKey = JSON.stringify([owner, repo, revision, filePath]);
     async function loadSummary() {
-      const cached = getCachedSummary(cacheKey);
+      // The workspace remounts on user, repository or revision changes.
+      const cached = summaryCache.current.get(cacheKey);
       if (cached) {
         setSummary(cached);
-        setError("");
         setLoading(false);
+        setError("");
+        setNeedsGitHubLogin(false);
         return;
       }
-
       setLoading(true);
       setError("");
       setNeedsGitHubLogin(false);
@@ -87,7 +82,7 @@ export default function SidePanel({ filePath, owner, repo, onClose, isOpen }: Si
         const response = await fetch("/api/summary", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ owner, repo, path: filePath }),
+          body: JSON.stringify({ owner, repo, path: filePath, ref: revision }),
           signal: controller.signal,
         });
         const data = await response.json();
@@ -97,7 +92,13 @@ export default function SidePanel({ filePath, owner, repo, onClose, isOpen }: Si
         if (controller.signal.aborted) return;
 
         setSummary(data.summary);
-        setCachedSummary(cacheKey, data.summary);
+        if (revision) {
+          if (summaryCache.current.size >= 50) {
+            const oldest = summaryCache.current.keys().next().value;
+            if (oldest !== undefined) summaryCache.current.delete(oldest);
+          }
+          summaryCache.current.set(cacheKey, data.summary);
+        }
       } catch (requestError) {
         if (requestError instanceof DOMException && requestError.name === "AbortError") return;
         setError(requestError instanceof Error ? requestError.message : "Could not generate a summary");
@@ -108,7 +109,7 @@ export default function SidePanel({ filePath, owner, repo, onClose, isOpen }: Si
 
     void loadSummary();
     return () => controller.abort();
-  }, [filePath, owner, repo, activeTab]);
+  }, [filePath, owner, repo, activeTab, revision, isOpen]);
 
   if (!isOpen) return null;
 
@@ -188,11 +189,9 @@ export default function SidePanel({ filePath, owner, repo, onClose, isOpen }: Si
                   </div>
                   <div className={`flex flex-col text-sm ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
                     <div className={`rounded-2xl px-4 py-2 leading-relaxed shadow-sm ${m.role === 'user' ? 'bg-indigo-600 text-white shadow-indigo-500/15' : 'bg-slate-100 text-slate-800 dark:bg-white/5 dark:text-slate-200'}`}>
-                      {/* @ts-expect-error type mismatch */}
-                      {m.content || (
+                      {m.parts.filter((part) => part.type === "text").map((part) => part.text).join("") || (
                         <span className="italic opacity-60">
-                          {/* @ts-expect-error type mismatch */}
-                          {m.toolInvocations ? "Exploring repository..." : "Thinking..."}
+                          {m.parts.some(isToolUIPart) ? "Exploring repository..." : "Thinking..."}
                         </span>
                       )}
                     </div>

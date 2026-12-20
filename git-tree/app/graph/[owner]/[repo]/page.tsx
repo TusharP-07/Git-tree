@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
+import { useSession } from "next-auth/react";
 import type { Edge, Node } from "reactflow";
 import GraphCanvas from "@/components/GraphCanvas";
 import LoadingSpinner from "@/components/LoadingSpinner";
@@ -9,26 +10,36 @@ import ModeToggle from "@/components/ModeToggle";
 import Navbar from "@/components/Navbar";
 import SidePanel from "@/components/SidePanel";
 import { buildTreeGraph } from "@/lib/buildTree";
-import { layoutGraph } from "@/lib/layoutGraph";
 import type { DataFlow, FileNodeData, GitTreeItem } from "@/types";
 import type { DependencyFeature } from "@/lib/dependencyFeatures";
 
 interface TreeResponse {
   tree: GitTreeItem[];
   truncated: boolean;
+  commitSha: string;
 }
 
 interface DependencyResponse {
+  commitSha: string;
   nodes: string[];
   edges: { source: string; target: string; flow?: DataFlow }[];
   treeTruncated: boolean;
   totalSourceFiles: number;
   analyzedFiles: number;
+  failedFiles: number;
   features: Record<string, DependencyFeature>;
 }
 
 export default function GraphPage() {
   const { owner, repo } = useParams<{ owner: string; repo: string }>();
+  const { data: session, status } = useSession();
+  if (status === "loading") return <LoadingSpinner text="Loading repository..." />;
+  const scope = session?.user?.id || session?.user?.email || status;
+  return <RepositoryWorkspace key={JSON.stringify([owner, repo, scope])} owner={owner} repo={repo} />;
+}
+
+function RepositoryWorkspace({ owner, repo }: { owner: string; repo: string }) {
+  const [revision, setRevision] = useState<string>();
   const [mode, setMode] = useState<"tree" | "dependency">("tree");
   const [nodes, setNodes] = useState<Node<FileNodeData>[]>([]);
   const [edges, setEdges] = useState<Edge[]>([]);
@@ -60,11 +71,14 @@ export default function GraphPage() {
 
       try {
         const query = new URLSearchParams({ owner, repo });
+        if (revision) query.set("ref", revision);
         const response = await fetch(mode === "tree" ? `/api/tree?${query}` : `/api/deps?${query}`, {
           signal: controller.signal,
         });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Could not load this repository");
+        if (controller.signal.aborted) return;
+        setRevision(data.commitSha);
 
         if (mode === "tree") {
           const { tree, truncated } = data as TreeResponse;
@@ -91,11 +105,12 @@ export default function GraphPage() {
           type: "smoothstep",
           animated: true,
         }));
-        const graph = layoutGraph(dependencyNodes, dependencyEdges, "TB");
+        // GraphCanvas already lays out visible nodes; avoid laying out twice.
+        const graph = { nodes: dependencyNodes, edges: dependencyEdges };
         setNodes(graph.nodes);
         setEdges(graph.edges);
         const dependencyNotice = dependencyData.treeTruncated || dependencyData.analyzedFiles < dependencyData.totalSourceFiles
-          ? `This dependency view analyzes ${dependencyData.analyzedFiles} of ${dependencyData.totalSourceFiles} source files and may be incomplete.`
+          ? `Analyzed ${dependencyData.analyzedFiles} of ${dependencyData.totalSourceFiles} source files. ${dependencyData.failedFiles ? `${dependencyData.failedFiles} could not be read. ` : ""}This view may be incomplete.`
           : "";
         setNotice(dependencyNotice);
         setGraphs((current) => ({ ...current, dependency: { ...graph, notice: dependencyNotice } }));
@@ -109,7 +124,7 @@ export default function GraphPage() {
 
     void loadGraph();
     return () => controller.abort();
-  }, [owner, repo, mode, graphs]);
+  }, [owner, repo, mode, graphs, revision]);
 
   const handleNodeClick = useCallback((path: string) => {
     setSelectedFile(path);
@@ -123,15 +138,17 @@ export default function GraphPage() {
         <div className="min-w-0">
           <p className="mb-1 text-xs font-semibold uppercase tracking-[0.18em] text-indigo-600 dark:text-indigo-300">Repository graph</p>
           <h2 className="truncate text-sm font-semibold text-slate-800 dark:text-slate-100">{owner}/{repo}</h2>
+          {revision && <span className="font-mono text-xs text-slate-500 dark:text-slate-400" title={revision}>Commit {revision.slice(0, 7)}</span>}
         </div>
         <div className="flex items-center gap-4">
           <ModeToggle mode={mode} onChange={(nextMode) => { setMode(nextMode); setActiveFeature("all"); }} />
           <button 
+            disabled={!revision}
             onClick={() => {
               setSelectedFile(null);
               setIsPanelOpen(true);
             }}
-            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-600"
+            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow hover:bg-indigo-700 disabled:opacity-50 dark:bg-indigo-500 dark:hover:bg-indigo-600"
           >
             Chat with AI
           </button>
@@ -144,6 +161,8 @@ export default function GraphPage() {
         {!loading && !error && <GraphCanvas key={`${mode}:${owner}:${repo}:${nodes.length}:${edges.length}`} nodes={nodes} edges={edges} mode={mode} activeFeature={activeFeature} onFeatureChange={setActiveFeature} onNodeClick={handleNodeClick} />}
         
         <SidePanel 
+          key={revision ?? "loading"}
+          revision={revision}
           filePath={selectedFile} 
           owner={owner} 
           repo={repo} 

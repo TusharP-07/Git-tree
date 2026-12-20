@@ -3,7 +3,7 @@ import { auth } from "@/lib/auth";
 import { fetchFileContent } from "@/lib/github";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getRateLimitIdentifier } from "@/lib/request-identity";
-import { isSafeRepositoryPath, isValidRepository } from "@/lib/validation";
+import { isSafeRepositoryPath, isValidRepository, isValidRevision } from "@/lib/validation";
 
 const OPENAI_RESPONSES_API_URL = "https://api.openai.com/v1/responses";
 const OPENAI_SUMMARY_MODEL = "gpt-6-luna";
@@ -12,14 +12,15 @@ const MAX_CONTENT_CHARS = 8000; // keep prompt small — cost & latency control
 
 export async function POST(request: NextRequest) {
   try {
-    const { owner, repo, path } = await request.json();
+    const { owner, repo, path, ref } = await request.json();
 
     if (
       typeof owner !== "string" ||
       typeof repo !== "string" ||
       typeof path !== "string" ||
       !isValidRepository(owner, repo) ||
-      !isSafeRepositoryPath(path)
+      !isSafeRepositoryPath(path) ||
+      (ref !== undefined && !isValidRevision(ref))
     ) {
       return NextResponse.json(
         { error: "Missing owner, repo, or path" },
@@ -47,7 +48,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "AI summaries are not configured" }, { status: 503 });
     }
 
-    const content = await fetchFileContent(owner, repo, path, accessToken);
+    const content = await fetchFileContent(owner, repo, path, accessToken, ref);
     const truncated = content.slice(0, MAX_CONTENT_CHARS);
 
     const prompt = `You are analyzing a source file from a GitHub repository.
@@ -72,14 +73,18 @@ ${truncated}`;
         input: prompt,
         max_output_tokens: 200,
         reasoning: { effort: "none" },
+        store: false,
       }),
     });
 
     if (!openAiRes.ok) {
-      const errText = await openAiRes.text();
-      console.error("OpenAI API error:", errText);
+      const failure = await openAiRes.json().catch(() => null);
+      const code = failure?.error?.code;
+      console.error("OpenAI summary request failed:", { status: openAiRes.status, code });
       return NextResponse.json(
-        { error: "AI summary generation failed" },
+        { error: openAiRes.status === 401
+          ? "AI summaries are unavailable because the server's OpenAI credentials were rejected."
+          : "AI summary generation failed" },
         { status: 502 }
       );
     }
@@ -94,7 +99,7 @@ ${truncated}`;
         .join("")
         .trim() || "Could not generate a summary for this file.";
 
-    return NextResponse.json({ summary });
+    return NextResponse.json({ summary }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Internal server error";
     return NextResponse.json({ error: message }, { status: 500 });

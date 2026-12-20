@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { fetchRepoTree } from "@/lib/github";
-import { isValidRepository } from "@/lib/validation";
+import { isValidRepository, isValidRevision } from "@/lib/validation";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getRateLimitIdentifier } from "@/lib/request-identity";
 
@@ -9,8 +9,9 @@ export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const owner = searchParams.get("owner");
   const repo = searchParams.get("repo");
+  const ref = searchParams.get("ref") ?? undefined;
 
-  if (!owner || !repo || !isValidRepository(owner, repo)) {
+  if (!owner || !repo || !isValidRepository(owner, repo) || (ref !== undefined && !isValidRevision(ref))) {
     return NextResponse.json(
       { error: "Missing owner or repo parameter" },
       { status: 400 }
@@ -31,8 +32,8 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const { tree, truncated } = await fetchRepoTree(owner, repo, accessToken);
-    return NextResponse.json({ tree, truncated });
+    const snapshot = await fetchRepoTree(owner, repo, accessToken, ref);
+    return NextResponse.json(snapshot, { headers: { "Cache-Control": "private, no-store" } });
   } catch (err) {
     console.error("[tree] error:", err);
     const message = err instanceof Error ? err.message : "Failed to fetch repository";

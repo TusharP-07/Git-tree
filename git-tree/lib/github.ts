@@ -1,5 +1,5 @@
 import type { GitTreeItem } from "@/types";
-import { isSafeRepositoryPath, isValidRepository } from "@/lib/validation";
+import { isSafeRepositoryPath, isValidRepository, isValidRevision } from "@/lib/validation";
 
 const GITHUB_API = "https://api.github.com";
 const PUBLIC_REVALIDATE_SECONDS = 300;
@@ -44,111 +44,102 @@ function contentPath(path: string): string {
 
 import { redis } from "./redis";
 
-export interface RepositoryTreeResult {
+export interface RepositoryRevision {
+  commitSha: string;
+  treeSha: string;
+}
+
+export interface RepositoryTreeResult extends RepositoryRevision {
   tree: GitTreeItem[];
   truncated: boolean;
 }
 
-const REDIS_CACHE_TTL = 3600; // 1 hour
+const REDIS_CACHE_TTL = 3600;
+const MAX_CACHED_CONTENT_CHARS = 250_000;
+const SHA_PATTERN = /^[a-f0-9]{40}$/i;
 
-export async function fetchRepoTree(
-  owner: string,
-  repo: string,
-  accessToken?: string
-): Promise<RepositoryTreeResult> {
-  const cacheKey = `repo-tree:${owner}:${repo}`;
-  
-  if (redis && !accessToken) {
-    try {
-      const cached = await redis.get<RepositoryTreeResult>(cacheKey);
-      if (cached) return cached;
-    } catch (e) {
-      console.warn("Redis get error:", e);
-    }
-  }
-
-  const headers: Record<string, string> = {
-    Accept: "application/vnd.github+json",
-  };
-  if (accessToken) {
-    headers.Authorization = `Bearer ${accessToken}`;
-  }
-
-  const repoUrl = repositoryUrl(owner, repo);
-  const fetchOptions = githubFetchOptions(headers, accessToken);
-  const repoRes = await fetch(repoUrl, fetchOptions);
-  if (!repoRes.ok) {
-    throw new Error(`Repository not found or inaccessible (${repoRes.status})`);
-  }
-  const repoData = await repoRes.json();
-  const branch = repoData.default_branch;
-
-  const treeRes = await fetch(
-    `${repoUrl}/git/trees/${encodeURIComponent(branch)}?recursive=1`,
-    fetchOptions
-  );
-  if (!treeRes.ok) {
-    throw new Error(`Failed to fetch repository tree (${treeRes.status})`);
-  }
-  const treeData = await treeRes.json();
-
-  const result = { tree: treeData.tree as GitTreeItem[], truncated: Boolean(treeData.truncated) };
-
-  if (redis && !accessToken) {
-    try {
-      await redis.setex(cacheKey, REDIS_CACHE_TTL, result);
-    } catch (e) {
-      console.warn("Redis set error:", e);
-    }
-  }
-
-  return result;
+function headersFor(accessToken?: string, accept = "application/vnd.github+json") {
+  const headers: Record<string, string> = { Accept: accept };
+  if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+  return headers;
 }
 
-export async function fetchFileContent(
-  owner: string,
-  repo: string,
-  path: string,
-  accessToken?: string
-): Promise<string> {
-  const cacheKey = `file-content:${owner}:${repo}:${path}`;
+/** Never read or write shared Redis entries for authenticated GitHub requests. */
+export async function readPublicCache<T>(key: string, token?: string): Promise<T | null> {
+  if (!redis || token) return null;
+  try { return await redis.get<T>(key); }
+  catch { return null; }
+}
 
-  if (redis && !accessToken) {
-    try {
-      const cached = await redis.get<{ content: string }>(cacheKey);
-      if (cached?.content) return cached.content;
-    } catch (e) {
-      console.warn("Redis get error:", e);
-    }
+export async function writePublicCache<T>(key: string, value: T, token?: string, ttl = REDIS_CACHE_TTL) {
+  if (!redis || token) return;
+  try { await redis.setex(key, ttl, value); }
+  catch { /* Cache failure must not prevent repository exploration. */ }
+}
+
+export async function resolveRepoRevision(owner: string, repo: string, accessToken?: string, ref?: string): Promise<RepositoryRevision> {
+  if (ref !== undefined && !isValidRevision(ref)) throw new Error("Invalid repository revision");
+  const repoUrl = repositoryUrl(owner, repo);
+  const options = githubFetchOptions(headersFor(accessToken), accessToken);
+  let revision = ref;
+  if (!revision) {
+    const response = await fetch(repoUrl, options);
+    if (!response.ok) throw new Error(`Repository not found or inaccessible (${response.status})`);
+    const metadata = await response.json();
+    revision = metadata.default_branch;
+    if (!isValidRevision(revision)) throw new Error("Repository has no valid default branch");
   }
 
-  const headers: Record<string, string> = {
-    Accept: "application/vnd.github.raw+json",
-  };
-  if (accessToken) {
-    headers.Authorization = `Bearer ${accessToken}`;
+  const response = await fetch(`${repoUrl}/commits/${encodeURIComponent(revision)}`, options);
+  if (!response.ok) throw new Error(`Repository revision not found or inaccessible (${response.status})`);
+  const data = await response.json();
+  const commitSha = data.sha;
+  const treeSha = data.commit?.tree?.sha;
+  if (typeof commitSha !== "string" || typeof treeSha !== "string" ||
+      !SHA_PATTERN.test(commitSha) || !SHA_PATTERN.test(treeSha)) {
+    throw new Error("GitHub returned an invalid commit snapshot");
   }
+  return { commitSha, treeSha };
+}
 
-  const res = await fetch(
-    `${repositoryUrl(owner, repo)}/contents/${contentPath(path)}`,
-    githubFetchOptions(headers, accessToken)
+export async function fetchRepoTree(owner: string, repo: string, accessToken?: string, ref?: string): Promise<RepositoryTreeResult> {
+  const revision = await resolveRepoRevision(owner, repo, accessToken, ref);
+  const cacheKey = `v2:repo-tree:${owner}:${repo}:${revision.treeSha}`;
+  const cached = await readPublicCache<Pick<RepositoryTreeResult, "tree" | "truncated">>(cacheKey, accessToken);
+  if (cached) return { ...cached, ...revision };
+
+  const response = await fetch(
+    `${repositoryUrl(owner, repo)}/git/trees/${revision.treeSha}?recursive=1`,
+    githubFetchOptions(headersFor(accessToken), accessToken)
   );
+  if (!response.ok) throw new Error(`Failed to fetch repository tree (${response.status})`);
+  const data = await response.json();
+  if (!Array.isArray(data.tree)) throw new Error("GitHub returned an invalid file tree");
+  const result = { tree: data.tree as GitTreeItem[], truncated: Boolean(data.truncated) };
+  await writePublicCache(cacheKey, result, accessToken);
+  return { ...result, ...revision };
+}
 
-  if (!res.ok) {
-    throw new Error(`Failed to fetch file content (${res.status})`);
+/** Read a specific commit when available; default reads first resolve to a commit. */
+export async function fetchFileContent(
+  owner: string, repo: string, path: string, accessToken?: string, ref?: string
+): Promise<string> {
+  const url = repositoryUrl(owner, repo);
+  const encodedPath = contentPath(path);
+  const commitSha = ref && SHA_PATTERN.test(ref)
+    ? ref
+    : (await resolveRepoRevision(owner, repo, accessToken, ref)).commitSha;
+  const cacheKey = `v2:file-content:${owner}:${repo}:${commitSha}:${encodedPath}`;
+  const cached = await readPublicCache<{ content: string }>(cacheKey, accessToken);
+  if (cached && typeof cached.content === "string") return cached.content;
+  const response = await fetch(
+    `${url}/contents/${encodedPath}?ref=${encodeURIComponent(commitSha)}`,
+    githubFetchOptions(headersFor(accessToken, "application/vnd.github.raw+json"), accessToken)
+  );
+  if (!response.ok) throw new Error(`Failed to fetch file content (${response.status})`);
+  const content = await response.text();
+  if (content.length <= MAX_CACHED_CONTENT_CHARS) {
+    await writePublicCache(cacheKey, { content }, accessToken);
   }
-
-  const text = await res.text();
-
-  if (redis && !accessToken) {
-    try {
-      // Store the content inside an object so Upstash's default JSON
-      // deserialization cannot turn JSON source files into objects on read.
-      await redis.setex(cacheKey, REDIS_CACHE_TTL, { content: text });
-    } catch (e) {
-      console.warn("Redis set error:", e);
-    }
-  }
-
-  return text;
+  return content;
 }
