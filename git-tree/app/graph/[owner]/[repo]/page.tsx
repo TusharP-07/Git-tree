@@ -11,6 +11,7 @@ import Navbar from "@/components/Navbar";
 import SidePanel from "@/components/SidePanel";
 import RevisionPicker from "@/components/RevisionPicker";
 import SnapshotPanel from "@/components/SnapshotPanel";
+import ProjectContext from "@/components/ProjectContext";
 import { buildTreeGraph } from "@/lib/buildTree";
 import type { DataFlow, FileNodeData, GitTreeItem } from "@/types";
 import type { DependencyFeature } from "@/lib/dependencyFeatures";
@@ -61,33 +62,17 @@ function RepositoryWorkspace({ owner, repo, initialRef, selectionLabel, onSelect
 }) {
   const [revision, setRevision] = useState<string>();
   const [mode, setMode] = useState<"tree" | "dependency">("tree");
-  const [nodes, setNodes] = useState<Node<FileNodeData>[]>([]);
-  const [edges, setEdges] = useState<Edge[]>([]);
   const [graphs, setGraphs] = useState<Partial<Record<"tree" | "dependency", { nodes: Node<FileNodeData>[]; edges: Edge[]; notice: string }>>>({});
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [isPanelOpen, setIsPanelOpen] = useState(false);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
   const [activeFeature, setActiveFeature] = useState<DependencyFeature | "all">("all");
 
   useEffect(() => {
     const controller = new AbortController();
 
     async function loadGraph() {
-      const cachedGraph = graphs[mode];
-      if (cachedGraph) {
-        setNodes(cachedGraph.nodes);
-        setEdges(cachedGraph.edges);
-        setNotice(cachedGraph.notice);
-        setError("");
-        setLoading(false);
-        return;
-      }
-
-      setLoading(true);
-      setError("");
-      setNotice("");
+      if (graphs[mode]) return;
 
       try {
         const query = new URLSearchParams({ owner, repo });
@@ -104,10 +89,7 @@ function RepositoryWorkspace({ owner, repo, initialRef, selectionLabel, onSelect
         if (mode === "tree") {
           const { tree, truncated } = data as TreeResponse;
           const graph = buildTreeGraph(tree);
-          setNodes(graph.nodes);
-          setEdges(graph.edges);
           const treeNotice = truncated ? "GitHub returned a partial file tree because this repository is very large." : "";
-          setNotice(treeNotice);
           setGraphs((current) => ({ ...current, tree: { ...graph, notice: treeNotice } }));
           return;
         }
@@ -128,18 +110,14 @@ function RepositoryWorkspace({ owner, repo, initialRef, selectionLabel, onSelect
         }));
         // GraphCanvas already lays out visible nodes; avoid laying out twice.
         const graph = { nodes: dependencyNodes, edges: dependencyEdges };
-        setNodes(graph.nodes);
-        setEdges(graph.edges);
         const dependencyNotice = dependencyData.treeTruncated || dependencyData.analyzedFiles < dependencyData.totalSourceFiles
           ? `Analyzed ${dependencyData.analyzedFiles} of ${dependencyData.totalSourceFiles} source files. ${dependencyData.failedFiles ? `${dependencyData.failedFiles} could not be read. ` : ""}This view may be incomplete.`
           : "";
-        setNotice(dependencyNotice);
         setGraphs((current) => ({ ...current, dependency: { ...graph, notice: dependencyNotice } }));
       } catch (loadError) {
+        if (controller.signal.aborted) return;
         if (loadError instanceof DOMException && loadError.name === "AbortError") return;
         setError(loadError instanceof Error ? loadError.message : "Could not load this repository");
-      } finally {
-        if (!controller.signal.aborted) setLoading(false);
       }
     }
 
@@ -147,6 +125,7 @@ function RepositoryWorkspace({ owner, repo, initialRef, selectionLabel, onSelect
     return () => controller.abort();
   }, [owner, repo, mode, graphs, revision, initialRef]);
 
+  const graph = graphs[mode];
   const handleNodeClick = useCallback((path: string) => {
     setSelectedFile(path);
     setIsPanelOpen(true);
@@ -163,8 +142,9 @@ function RepositoryWorkspace({ owner, repo, initialRef, selectionLabel, onSelect
         </div>
         <div className="flex flex-wrap items-center gap-2 sm:justify-end">
           <RevisionPicker owner={owner} repo={repo} label={selectionLabel} onSelect={onSelectRevision} />
-          <ModeToggle mode={mode} onChange={(nextMode) => { setMode(nextMode); setActiveFeature("all"); }} />
+          <ModeToggle mode={mode} onChange={(nextMode) => { if (nextMode === mode) return; setError(""); setMode(nextMode); setActiveFeature("all"); }} />
           <SnapshotPanel key={revision ?? "loading"} owner={owner} repo={repo} revision={revision} />
+          <ProjectContext owner={owner} repo={repo} />
           <button 
             disabled={!revision}
             onClick={() => {
@@ -178,10 +158,10 @@ function RepositoryWorkspace({ owner, repo, initialRef, selectionLabel, onSelect
         </div>
       </div>
       <div className="relative flex-1 p-3 sm:p-5">
-        {loading && <LoadingSpinner text={`Loading ${mode} view...`} />}
+        {!graph && !error && <LoadingSpinner text={mode === "tree" ? "Building file tree…" : "Mapping dependencies…"} />}
         {error && <p className="rounded-2xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-700 dark:border-rose-400/20 dark:bg-rose-500/10 dark:text-rose-200">{error}</p>}
-        {notice && <p className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-300/20 dark:bg-amber-400/10 dark:text-amber-100">{notice}</p>}
-        {!loading && !error && <GraphCanvas key={`${mode}:${owner}:${repo}:${nodes.length}:${edges.length}`} nodes={nodes} edges={edges} mode={mode} activeFeature={activeFeature} onFeatureChange={setActiveFeature} onNodeClick={handleNodeClick} />}
+        {graph?.notice && <p className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-300/20 dark:bg-amber-400/10 dark:text-amber-100">{graph.notice}</p>}
+        {graph && <GraphCanvas key={`${mode}:${owner}:${repo}`} nodes={graph.nodes} edges={graph.edges} mode={mode} activeFeature={activeFeature} onFeatureChange={setActiveFeature} onNodeClick={handleNodeClick} />}
         
         <SidePanel 
           key={revision ?? "loading"}
