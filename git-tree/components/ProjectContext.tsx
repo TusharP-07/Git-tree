@@ -11,14 +11,14 @@ import { draftKey, readDraft, writeDraft } from "@/lib/contextDraft";
 const NOTES = "Written notes.txt";
 const button = "inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-100 disabled:opacity-50 dark:border-white/15 dark:hover:bg-white/10";
 
-export default function ProjectContext({ owner, repo }: { owner: string; repo: string }) {
+export default function ProjectContext({ owner, repo, onSaved }: { owner: string; repo: string; onSaved?: () => void }) {
   const { data, status } = useSession();
   if (status === "loading") return <button type="button" disabled className={button}>Project context</button>;
   const storageKey = draftKey(owner, repo, data?.user?.id);
-  return <ContextEditor key={storageKey} storageKey={storageKey} owner={owner} repo={repo} signedIn={Boolean(data?.user?.id)} />;
+  return <ContextEditor key={storageKey} storageKey={storageKey} owner={owner} repo={repo} signedIn={Boolean(data?.user?.id)} onSaved={onSaved} />;
 }
 
-function ContextEditor({ owner, repo, signedIn, storageKey }: { owner: string; repo: string; signedIn: boolean; storageKey: string }) {
+function ContextEditor({ owner, repo, signedIn, storageKey, onSaved }: { owner: string; repo: string; signedIn: boolean; storageKey: string; onSaved?: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const files = useRef<HTMLInputElement>(null);
   const folder = useRef<HTMLInputElement>(null);
@@ -168,6 +168,7 @@ function ContextEditor({ owner, repo, signedIn, storageKey }: { owner: string; r
       setStorageError(!writeDraft(storageKey, null));
       setDirty(false);
       setMessage(payload.length ? "Saved privately for this repository." : "Saved context deleted.");
+      onSaved?.();
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not save context."); }
     finally { setBusy(""); }
   }

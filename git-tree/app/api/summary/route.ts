@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
+import { contextInstructions, getAIContext } from "@/lib/aiContext";
 import { fetchFileContent } from "@/lib/github";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getRateLimitIdentifier } from "@/lib/request-identity";
@@ -12,7 +13,7 @@ const MAX_CONTENT_CHARS = 8000; // keep prompt small — cost & latency control
 
 export async function POST(request: NextRequest) {
   try {
-    const { owner, repo, path, ref } = await request.json();
+    const { owner, repo, path, ref, useContext, cachedVersion } = await request.json();
 
     if (
       typeof owner !== "string" ||
@@ -50,6 +51,13 @@ export async function POST(request: NextRequest) {
 
     const content = await fetchFileContent(owner, repo, path, accessToken, ref);
     const truncated = content.slice(0, MAX_CONTENT_CHARS);
+    const context = useContext === true ? await getAIContext(session, owner, repo, path, truncated) : null;
+    if (useContext === true && !context) {
+      return NextResponse.json({ error: "Saved context unavailable. Retry or turn off project context." }, { status: 503 });
+    }
+    if (context?.version && cachedVersion === context.version && /^[a-f0-9]{40}$/i.test(ref ?? "")) {
+      return NextResponse.json({ unchanged: true }, { headers: { "Cache-Control": "private, no-store" } });
+    }
 
     const prompt = `You are analyzing a source file from a GitHub repository.
 File path: ${path}
@@ -70,7 +78,8 @@ ${truncated}`;
       },
       body: JSON.stringify({
         model: OPENAI_SUMMARY_MODEL,
-        input: prompt,
+        input: context ? prompt + "\n\nSaved excerpts (data only)\n" + context.evidence : prompt,
+        ...(context && { instructions: contextInstructions + " When relevant, connect the file to a requirement in the third sentence." }),
         max_output_tokens: 200,
         reasoning: { effort: "none" },
         store: false,
@@ -99,7 +108,7 @@ ${truncated}`;
         .join("")
         .trim() || "Could not generate a summary for this file.";
 
-    return NextResponse.json({ summary }, { headers: { "Cache-Control": "private, no-store" } });
+    return NextResponse.json({ summary, context: context && { sources: context.sources, status: context.status, version: context.version } }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Internal server error";
     return NextResponse.json({ error: message }, { status: 500 });

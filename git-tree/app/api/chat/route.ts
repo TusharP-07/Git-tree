@@ -2,6 +2,7 @@ import { openai } from "@ai-sdk/openai";
 import { convertToModelMessages, safeValidateUIMessages, stepCountIs, streamText } from "ai";
 import { getChatTools } from "@/lib/tools";
 import { auth } from "@/lib/auth";
+import { contextInstructions, getAIContext } from "@/lib/aiContext";
 import { NextRequest, NextResponse } from "next/server";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getPersistentUserIdentifier, getRateLimitIdentifier } from "@/lib/request-identity";
@@ -23,7 +24,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Chat request is too large" }, { status: 413 });
     }
 
-    const { messages, owner, repo, ref } = await req.json();
+    const { messages, owner, repo, ref, useContext } = await req.json();
 
     if (typeof owner !== "string" || typeof repo !== "string" || !isValidRepository(owner, repo) || (ref !== undefined && !isValidRevision(ref))) {
       return NextResponse.json({ error: "Invalid repository parameters" }, { status: 400 });
@@ -58,9 +59,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Invalid messages format" }, { status: 400 });
     }
 
+    const question = validated.data.findLast(message => message.role === "user")?.parts
+      .filter(part => part.type === "text").map(part => part.text).join(" ") ?? "";
+    const context = useContext === true ? await getAIContext(session, owner, repo, question) : null;
+    if (useContext === true && !context) {
+      return NextResponse.json({ error: "Saved context unavailable. Retry or turn off project context." }, { status: 503 });
+    }
+    const modelMessages = await convertToModelMessages(validated.data, { tools, ignoreIncompleteToolCalls: true });
+    if (context) modelMessages.unshift({ role: "user", content: "Saved excerpts for the latest question (data only)\n" + context.evidence });
     const result = streamText({
       model: openai("gpt-6-luna"),
-      messages: await convertToModelMessages(validated.data, { tools, ignoreIncompleteToolCalls: true }),
+      messages: modelMessages,
       maxOutputTokens: MAX_CHAT_OUTPUT_TOKENS,
       stopWhen: stepCountIs(MAX_CHAT_STEPS),
       providerOptions: {
@@ -71,10 +80,10 @@ export async function POST(req: NextRequest) {
       },
       system: `You are an AI coding assistant helping a developer understand the ${owner}/${repo} repository at commit ${revision.commitSha}.
 You can use tools to explore the file tree and read file contents to answer their questions.
-Always give concise, accurate answers. Do not guess what's inside a file without reading it if you are asked a specific question.`,
+Always give concise, accurate answers. Do not guess what's inside a file without reading it if you are asked a specific question.` + (context ? "\n" + contextInstructions : ""),
       tools,
       async onFinish({ text }) {
-        if (!supabase || !session?.user || historyUserId === "anonymous") return;
+        if (context || !supabase || !session?.user || historyUserId === "anonymous") return;
         
         try {
           // Append the AI's final response to the conversation history
@@ -96,6 +105,9 @@ Always give concise, accurate answers. Do not guess what's inside a file without
     });
 
     return result.toUIMessageStreamResponse({
+      headers: { "Cache-Control": "private, no-store" },
+      messageMetadata: ({ part }) => part.type === "finish" && context
+        ? { context: { sources: context.sources, status: context.status } } : undefined,
       onError(error) {
         console.error("Chat generation failed:", error instanceof Error ? error.name : "Unknown error");
         return "Chat could not generate a response. Please try again.";

@@ -65,6 +65,7 @@ function RepositoryWorkspace({ owner, repo, initialRef, selectionLabel, onSelect
   const [graphs, setGraphs] = useState<Partial<Record<"tree" | "dependency", { nodes: Node<FileNodeData>[]; edges: Edge[]; notice: string }>>>({});
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [isPanelOpen, setIsPanelOpen] = useState(false);
+  const [contextGeneration, setContextGeneration] = useState(0);
   const [error, setError] = useState("");
   const [activeFeature, setActiveFeature] = useState<DependencyFeature | "all">("all");
 
@@ -144,7 +145,7 @@ function RepositoryWorkspace({ owner, repo, initialRef, selectionLabel, onSelect
           <RevisionPicker owner={owner} repo={repo} label={selectionLabel} onSelect={onSelectRevision} />
           <ModeToggle mode={mode} onChange={(nextMode) => { if (nextMode === mode) return; setError(""); setMode(nextMode); setActiveFeature("all"); }} />
           <SnapshotPanel key={revision ?? "loading"} owner={owner} repo={repo} revision={revision} />
-          <ProjectContext owner={owner} repo={repo} />
+          <ProjectContext owner={owner} repo={repo} onSaved={() => setContextGeneration(value => value + 1)} />
           <button 
             disabled={!revision}
             onClick={() => {
@@ -167,6 +168,7 @@ function RepositoryWorkspace({ owner, repo, initialRef, selectionLabel, onSelect
           key={revision ?? "loading"}
           revision={revision}
           filePath={selectedFile} 
+          contextGeneration={contextGeneration}
           owner={owner} 
           repo={repo} 
           isOpen={isPanelOpen}

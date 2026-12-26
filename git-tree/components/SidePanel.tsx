@@ -2,21 +2,43 @@
 
 import { useEffect, useState, useRef } from "react";
 import { useChat } from "@ai-sdk/react";
-import { isToolUIPart } from "ai";
-import { signIn } from "next-auth/react";
+import { isToolUIPart, type UIMessage } from "ai";
+import { signIn, useSession } from "next-auth/react";
 import FadeContent from "@/components/FadeContent";
 import { MessageSquare, FileText, Send, X, Bot, User, Sparkles } from "lucide-react";
+
+type Evidence = {
+  version?: string | null;
+  status: "empty" | "unmatched" | "matched";
+  sources: Array<{ id: string; path: string; line: number }>;
+};
+
+function Sources({ evidence }: { evidence?: Evidence }) {
+  if (!evidence) return null;
+  return <div className="mt-3 border-t border-slate-200 pt-2 text-xs leading-5 text-slate-600 dark:border-white/10 dark:text-slate-300">
+    {evidence.status === "empty" ? "No saved context yet. Save documents or notes in Project context."
+      : evidence.status === "unmatched" ? "No matching excerpts found. This response used repository information only."
+      : <details>
+        <summary className="cursor-pointer font-medium text-indigo-700 dark:text-indigo-300">Excerpts provided ({evidence.sources.length})</summary>
+        <ul>{evidence.sources.map(source => <li key={source.id} className="break-all">[{source.id}] {source.path} · Line {source.line}</li>)}</ul>
+      </details>}
+  </div>;
+}
 
 interface SidePanelProps {
   filePath: string | null;
   owner: string;
   repo: string;
   revision?: string;
+  contextGeneration?: number;
   onClose: () => void;
   isOpen: boolean;
 }
 
-export default function SidePanel({ filePath, owner, repo, revision, onClose, isOpen }: SidePanelProps) {
+export default function SidePanel({ filePath, owner, repo, revision, contextGeneration, onClose, isOpen }: SidePanelProps) {
+  const { data: session } = useSession();
+  const [useContext, setUseContext] = useState(false);
+  const [evidence, setEvidence] = useState<Evidence>();
   const [summary, setSummary] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -24,13 +46,16 @@ export default function SidePanel({ filePath, owner, repo, revision, onClose, is
   const [tabOverride, setTabOverride] = useState<{ path: string | null; tab: "summary" | "chat" } | null>(null);
   const activeTab = tabOverride?.path === filePath ? tabOverride.tab : filePath ? "summary" : "chat";
   const setActiveTab = (tab: "summary" | "chat") => setTabOverride({ path: filePath, tab });
-  const summaryCache = useRef(new Map<string, string>());
+  const summaryCache = useRef(new Map<string, { summary: string; context?: Evidence }>());
   const [input, setInput] = useState("");
   const [isClosing, setIsClosing] = useState(false);
 
-  const { messages, sendMessage, status, error: chatError } = useChat({
-    id: `${owner}/${repo}/${revision ?? "latest"}`,
-  });
+  // Keep context-derived replies out of ordinary chat history when switched off.
+  const chatId = JSON.stringify([owner, repo, revision]);
+  type Message = UIMessage<{ context?: Evidence }>;
+  const ordinary = useChat<Message>({ id: chatId });
+  const contextual = useChat<Message>({ id: chatId + "/context/" + contextGeneration });
+  const { messages, sendMessage, status, error: chatError } = useContext ? contextual : ordinary;
   
   const chatLoading = status === "streaming" || status === "submitted";
 
@@ -46,7 +71,7 @@ export default function SidePanel({ filePath, owner, repo, revision, onClose, is
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!input.trim()) return;
-    void sendMessage({ text: input.trim() }, { body: { owner, repo, ref: revision } });
+    void sendMessage({ text: input.trim() }, { body: { owner, repo, ref: revision, useContext } });
     setInput("");
   };
 
@@ -63,12 +88,13 @@ export default function SidePanel({ filePath, owner, repo, revision, onClose, is
   useEffect(() => {
     if (!isOpen || !filePath || activeTab !== "summary") return;
     const controller = new AbortController();
-    const cacheKey = JSON.stringify([owner, repo, revision, filePath]);
+    const cacheKey = JSON.stringify([owner, repo, revision, filePath, useContext]);
     async function loadSummary() {
       // The workspace remounts on user, repository or revision changes.
+      setEvidence(undefined);
       const cached = summaryCache.current.get(cacheKey);
-      if (cached) {
-        setSummary(cached);
+      if (cached && !useContext) {
+        setSummary(cached.summary);
         setLoading(false);
         setError("");
         setNeedsGitHubLogin(false);
@@ -82,25 +108,26 @@ export default function SidePanel({ filePath, owner, repo, revision, onClose, is
         const response = await fetch("/api/summary", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ owner, repo, path: filePath, ref: revision }),
+          body: JSON.stringify({ owner, repo, path: filePath, ref: revision, useContext, cachedVersion: cached?.context?.version }),
           signal: controller.signal,
         });
         const data = await response.json();
+        if (controller.signal.aborted) return;
         if (response.status === 401) setNeedsGitHubLogin(true);
         if (!response.ok) throw new Error(data.error || "Could not generate a summary");
         
-        if (controller.signal.aborted) return;
-
-        setSummary(data.summary);
-        if (revision) {
+        const result = data.unchanged && cached ? cached : data;
+        setEvidence(result.context);
+        setSummary(result.summary);
+        if (revision && !data.unchanged) {
           if (summaryCache.current.size >= 50) {
             const oldest = summaryCache.current.keys().next().value;
             if (oldest !== undefined) summaryCache.current.delete(oldest);
           }
-          summaryCache.current.set(cacheKey, data.summary);
+          summaryCache.current.set(cacheKey, { summary: result.summary, context: result.context });
         }
       } catch (requestError) {
-        if (requestError instanceof DOMException && requestError.name === "AbortError") return;
+        if (controller.signal.aborted) return;
         setError(requestError instanceof Error ? requestError.message : "Could not generate a summary");
       } finally {
         if (!controller.signal.aborted) setLoading(false);
@@ -109,7 +136,7 @@ export default function SidePanel({ filePath, owner, repo, revision, onClose, is
 
     void loadSummary();
     return () => controller.abort();
-  }, [filePath, owner, repo, activeTab, revision, isOpen]);
+  }, [filePath, owner, repo, activeTab, revision, isOpen, useContext, contextGeneration]);
 
   if (!isOpen) return null;
 
@@ -145,6 +172,14 @@ export default function SidePanel({ filePath, owner, repo, revision, onClose, is
         </button>
       </div>
 
+      {session?.user?.id && <div className="border-b border-slate-200 px-4 py-3 dark:border-white/10">
+        <label className="flex items-center gap-2 text-sm font-medium">
+          <input type="checkbox" className="accent-indigo-600" checked={useContext} disabled={chatLoading}
+            onChange={event => setUseContext(event.target.checked)} />
+          Use saved project context
+        </label>
+        <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">Shares matching saved excerpts with OpenAI for summaries and a separate chat. Drafts stay local.</p>
+      </div>}
       {activeTab === "summary" ? (
         <div className="flex-1 overflow-y-auto p-5">
           <h3 className="mb-4 break-all text-sm font-semibold text-slate-800 dark:text-slate-100">{filePath}</h3>
@@ -164,6 +199,7 @@ export default function SidePanel({ filePath, owner, repo, revision, onClose, is
             </div>
           )}
           {!loading && summary && <p className="text-sm leading-relaxed text-slate-700 dark:text-slate-300">{summary}</p>}
+          {!loading && useContext && <Sources evidence={evidence}/>}
         </div>
       ) : (
         <div className="flex flex-1 flex-col overflow-hidden">
@@ -187,7 +223,7 @@ export default function SidePanel({ filePath, owner, repo, revision, onClose, is
                   <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${m.role === 'user' ? 'bg-indigo-600 text-white' : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}`}>
                     {m.role === 'user' ? <User size={16} /> : <Bot size={16} />}
                   </div>
-                  <div className={`flex flex-col text-sm ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
+                  <div className={`flex min-w-0 flex-col text-sm ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
                     <div className={`rounded-2xl px-4 py-2 leading-relaxed shadow-sm ${m.role === 'user' ? 'bg-indigo-600 text-white shadow-indigo-500/15' : 'bg-slate-100 text-slate-800 dark:bg-white/5 dark:text-slate-200'}`}>
                       {m.parts.filter((part) => part.type === "text").map((part) => part.text).join("") || (
                         <span className="italic opacity-60">
@@ -195,6 +231,7 @@ export default function SidePanel({ filePath, owner, repo, revision, onClose, is
                         </span>
                       )}
                     </div>
+                    {useContext && m.role === "assistant" && <Sources evidence={m.metadata?.context}/>}
                   </div>
                 </div>
               ))

@@ -1,4 +1,5 @@
 import { auth } from "@/lib/auth";
+import { contextScope } from "@/lib/contextAccess";
 import { supabase } from "@/lib/supabase";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { isValidRepository } from "@/lib/validation";
@@ -40,14 +41,8 @@ async function handle(request: Request) {
   if (!supabase) return reply({ error: "Private storage is unavailable." }, 503);
   if (!(await checkRateLimit("context:" + userId)).success) return reply({ error: "Too many requests. Try again shortly." }, 429);
   try {
-    const github = await fetch("https://api.github.com/repos/" + owner + "/" + repo, {
-      headers: { Authorization: "Bearer " + session.accessToken, Accept: "application/vnd.github+json" },
-      cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10000),
-    });
-    if (!github.ok) return reply({ error: "Could not verify GitHub repository access." }, 403);
-    const metadata = await github.json();
-    if (!Number.isSafeInteger(metadata.id)) return reply({ error: "Invalid GitHub response." }, 502);
-    const scope = { user_id: userId, repository_id: String(metadata.id) };
+    const scope = await contextScope(owner, repo, userId, session.accessToken);
+    if (!scope) return reply({ error: "Could not verify GitHub repository access." }, 403);
     const table = supabase.from("project_context");
     if (request.method === "GET") {
       const { data, error } = await table.select("documents,version").match(scope).maybeSingle();
