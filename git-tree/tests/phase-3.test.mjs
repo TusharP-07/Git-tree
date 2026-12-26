@@ -26,6 +26,40 @@ function contextFor(db) {
   });
 }
 const { rankExcerpts } = contextFor(null);
+const provider = load("lib/aiProvider.ts");
+
+test("provider override is preferred, blank override falls back, and errors are actionable", () => {
+  assert.equal(provider.getAIKey({ GIT_TREE_OPENAI_API_KEY: " preferred ", OPENAI_API_KEY: "legacy" }), "preferred");
+  assert.equal(provider.getAIKey({ GIT_TREE_OPENAI_API_KEY: " ", OPENAI_API_KEY: "legacy" }), "legacy");
+  assert.equal(provider.getAIKey({}), undefined);
+  assert.match(provider.providerErrorMessage(429, "insufficient_quota"), /quota/);
+  assert.match(provider.providerErrorMessage(401, "expired_secret_key"), /expired/);
+});
+
+test("Redis permission failure limits requests and bounds paid traffic during cooldown", async () => {
+  let attempts = 0;
+  class Ratelimit {
+    static slidingWindow() { return null; }
+    async limit() { attempts++; throw new Error("NOPERM"); }
+  }
+  const { checkRateLimit } = load("lib/rate-limit.ts", { "@upstash/ratelimit": { Ratelimit }, "./redis": { redis: {} } });
+  for (let i = 0; i < 10; i++) assert.equal((await checkRateLimit("alice", { paid: true })).success, true);
+  assert.equal((await checkRateLimit("alice", { paid: true })).success, false);
+  for (let i = 0; i < 50; i++) assert.equal((await checkRateLimit(`other-${i}`, { paid: true })).success, true);
+  assert.equal((await checkRateLimit("new", { paid: true })).success, false);
+  assert.equal((await checkRateLimit("new")).success, true);
+  assert.equal(attempts, 1);
+});
+
+test("Redis timeout does not bypass local limits", async () => {
+  class Ratelimit {
+    static slidingWindow() { return null; }
+    async limit() { return { success: true, reason: "timeout" }; }
+  }
+  const { checkRateLimit } = load("lib/rate-limit.ts", { "@upstash/ratelimit": { Ratelimit }, "./redis": { redis: {} } });
+  for (let i = 0; i < 10; i++) assert.equal((await checkRateLimit("alice", { paid: true })).success, true);
+  assert.equal((await checkRateLimit("alice", { paid: true })).success, false);
+});
 
 test("follow-ups retain the previous requirement, independent questions drop it", () => {
   const { questionForRetrieval } = contextFor(null);
@@ -55,12 +89,16 @@ test("retrieval bounds long lines, deduplicates and favors exact IDs", () => {
 
 function setup(t) {
   const key = process.env.OPENAI_API_KEY;
+  const preferred = process.env.GIT_TREE_OPENAI_API_KEY;
   process.env.OPENAI_API_KEY = "test";
-  t.after(() => { if (key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = key; });
+  process.env.GIT_TREE_OPENAI_API_KEY = "preferred-test";
+  t.after(() => { if (key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = key;
+    if (preferred === undefined) delete process.env.GIT_TREE_OPENAI_API_KEY; else process.env.GIT_TREE_OPENAI_API_KEY = preferred; });
   const state = { user: "alice", allowed: true, lookups: 0, prompts: [], scopes: [], history: [], documents };
   state.fileReads = 0;
   t.mock.method(globalThis, "fetch", async (url, options) => {
     if (url === "https://api.openai.com/v1/responses") {
+      assert.equal(options.headers.Authorization, "Bearer preferred-test");
       if (state.expired) return Response.json({ error: { code: "expired_secret_key" } }, { status: 401 });
       state.prompts.push(JSON.parse(options.body));
       return Response.json({ output: [{ type: "message", content: [{ type: "output_text", text: "Refund approval [S1]" }] }] });
@@ -97,7 +135,10 @@ function setup(t) {
       state.fileReads++;
       return "function refundApproval() {}";
     } },
-    "@ai-sdk/openai": { openai: () => model }, ai,
+    "@/lib/aiProvider": provider,
+    "@ai-sdk/openai": { createOpenAI: ({ apiKey }) => {
+      assert.equal(apiKey, "preferred-test"); return () => model;
+    } }, ai,
   };
   const summary = load("app/api/summary/route.ts", mocks);
   const chat = load("app/api/chat/route.ts", mocks);

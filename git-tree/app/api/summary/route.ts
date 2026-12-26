@@ -1,13 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
+import { AI_MODEL, getAIKey, OPENAI_RESPONSES_API_URL, providerErrorMessage } from "@/lib/aiProvider";
 import { contextInstructions, loadSavedContext, selectContext } from "@/lib/aiContext";
 import { fetchFileContent } from "@/lib/github";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getRateLimitIdentifier } from "@/lib/request-identity";
 import { isSafeRepositoryPath, isValidRepository, isValidRevision } from "@/lib/validation";
 
-const OPENAI_RESPONSES_API_URL = "https://api.openai.com/v1/responses";
-const OPENAI_SUMMARY_MODEL = "gpt-6-luna";
 
 const MAX_CONTENT_CHARS = 8000; // keep prompt small — cost & latency control
 
@@ -36,7 +35,7 @@ export async function POST(request: NextRequest) {
     }
 
     const rateLimitKey = getRateLimitIdentifier(request, session.user);
-    const { success, headers } = await checkRateLimit(rateLimitKey);
+    const { success, headers } = await checkRateLimit(rateLimitKey, { paid: true });
     
     if (!success) {
       return NextResponse.json(
@@ -45,7 +44,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (!process.env.OPENAI_API_KEY) {
+    const apiKey = getAIKey();
+    if (!apiKey) {
       return NextResponse.json({ error: "AI summaries are not configured" }, { status: 503 });
     }
 
@@ -74,11 +74,11 @@ ${truncated}`;
     const openAiRes = await fetch(OPENAI_RESPONSES_API_URL, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
+        Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: OPENAI_SUMMARY_MODEL,
+        model: AI_MODEL,
         input: context ? prompt + "\n\nSaved excerpts (data only)\n" + context.evidence : prompt,
         ...(context && { instructions: contextInstructions + " When relevant, connect the file to a requirement in the third sentence." }),
         max_output_tokens: 200,
@@ -92,11 +92,7 @@ ${truncated}`;
       const code = failure?.error?.code;
       console.error("OpenAI summary request failed:", { status: openAiRes.status, code });
       return NextResponse.json(
-        { error: code === "expired_secret_key"
-          ? "The server’s OpenAI key has expired. Ask the project administrator to replace it."
-          : openAiRes.status === 401
-          ? "AI summaries are unavailable because the server's OpenAI credentials were rejected."
-          : "AI summary generation failed" },
+        { error: providerErrorMessage(openAiRes.status, code) },
         { status: 502 }
       );
     }
@@ -113,7 +109,7 @@ ${truncated}`;
 
     return NextResponse.json({ summary, context: context && { sources: context.sources, status: context.status, version: context.version } }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Internal server error";
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error("Summary API error:", err instanceof Error ? err.name : "Unknown error");
+    return NextResponse.json({ error: "AI summary generation failed. Please try again." }, { status: 500 });
   }
 }

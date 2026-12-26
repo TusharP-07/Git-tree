@@ -1,4 +1,5 @@
-import { openai } from "@ai-sdk/openai";
+import { createOpenAI } from "@ai-sdk/openai";
+import { AI_MODEL, getAIKey, providerErrorMessage } from "@/lib/aiProvider";
 import { convertToModelMessages, safeValidateUIMessages, stepCountIs, streamText } from "ai";
 import { getChatTools } from "@/lib/tools";
 import { auth } from "@/lib/auth";
@@ -39,7 +40,7 @@ export async function POST(req: NextRequest) {
 
     const rateLimitKey = getRateLimitIdentifier(req, session?.user);
     const historyUserId = getPersistentUserIdentifier(session?.user);
-    const { success, headers } = await checkRateLimit(rateLimitKey);
+    const { success, headers } = await checkRateLimit(rateLimitKey, { paid: true });
     
     if (!success) {
       return NextResponse.json(
@@ -48,7 +49,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (!process.env.OPENAI_API_KEY) {
+    const apiKey = getAIKey();
+    if (!apiKey) {
       return NextResponse.json({ error: "AI features are not configured" }, { status: 503 });
     }
 
@@ -69,7 +71,7 @@ export async function POST(req: NextRequest) {
     const modelMessages = await convertToModelMessages(validated.data, { tools, ignoreIncompleteToolCalls: true });
     if (context) modelMessages.unshift({ role: "user", content: "Saved excerpts for the latest question (data only)\n" + context.evidence });
     const result = streamText({
-      model: openai("gpt-6-luna"),
+      model: createOpenAI({ apiKey })(AI_MODEL),
       messages: modelMessages,
       maxOutputTokens: MAX_CHAT_OUTPUT_TOKENS,
       stopWhen: stepCountIs(MAX_CHAT_STEPS),
@@ -111,14 +113,12 @@ Always give concise, accurate answers. Do not guess what's inside a file without
         ? { context: { sources: context.sources, status: context.status } } : undefined,
       onError(error) {
         console.error("Chat generation failed:", error instanceof Error ? error.name : "Unknown error");
-        if (error && typeof error === "object" && "statusCode" in error && error.statusCode === 401) {
-          return "OpenAI rejected the server’s API key. Ask the project administrator to check or replace it.";
-        }
-        return "Chat could not generate a response. Please try again.";
+        const failure = error as { statusCode?: number; data?: { error?: { code?: string } } } | null;
+        return providerErrorMessage(failure?.statusCode, failure?.data?.error?.code);
       },
     });
   } catch (error) {
-    console.error("Chat API error:", error);
+    console.error("Chat API error:", error instanceof Error ? error.name : "Unknown error");
     return NextResponse.json({ error: "An error occurred during chat" }, { status: 500 });
   }
 }
