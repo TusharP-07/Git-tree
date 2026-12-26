@@ -2,9 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 const source = readFileSync(new URL("../lib/changeImpact.ts", import.meta.url), "utf8");
-const ts = await import("typescript").catch(() => null);
+const compiler = await import("typescript").catch(() => null);
+const ts = compiler?.default ?? compiler;
 const code = ts ? ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText : (await import("node:module")).stripTypeScriptTypes(source);
-const { traceImpact, compareImpact, linkedRequirements, changedRows, impactPrompt, MAX_IMPACT_NODES } = await import("data:text/javascript;base64," + Buffer.from(code).toString("base64"));
+const { traceImpact, compareImpact, linkedRequirements, changedRows, impactPrompt, suggestTests, MAX_IMPACT_NODES } = await import("data:text/javascript;base64," + Buffer.from(code).toString("base64"));
 const stage = (edges, extra={}) => ({commitSha:"a", nodes:[], edges:edges.map(([source,target])=>({source,target})), treeTruncated:false,totalSourceFiles:3,analyzedFiles:3,failedFiles:0,...extra});
 const row = (key,status="modified") => ({key,status,left:status==="added"?undefined:{path:key},right:status==="removed"?undefined:{path:key}});
 test("traces direct and indirect reverse imports, excludes outgoing dependencies and cycles", () => {
@@ -42,4 +43,9 @@ test("AI prompt includes pinned stages, bounded evidence and explicit uncertaint
   assert.match(prompt,/Sampling limited: true/);
   assert.match(prompt,/BR-1/);
   assert.ok(prompt.length<5000);
+});
+
+test("suggests only observed after-version test files with matching names", () => {
+  const impact=compareImpact(row("src/auth.ts"),stage([]),stage([["src/login.ts","src/auth.ts"]]));
+  assert.deepEqual(suggestTests(impact,["tests/auth.test.ts","tests/login.spec.ts","tests/payments.test.ts","src/auth.ts"]),["tests/auth.test.ts","tests/login.spec.ts"]);
 });

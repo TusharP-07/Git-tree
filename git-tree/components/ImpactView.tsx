@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useChat } from "@ai-sdk/react";
 import { useSession } from "next-auth/react";
 import { ArrowDown, FileCode, GitBranch, ListChecks, Search, Sparkles } from "lucide-react";
-import { changedRows, compareImpact, impactPrompt, linkedRequirements, type ImpactResult, type StageImpact } from "@/lib/changeImpact";
+import { changedRows, compareImpact, impactPrompt, linkedRequirements, suggestTests, type ImpactResult, type StageImpact } from "@/lib/changeImpact";
 import { mapBusinessRequirements } from "@/lib/businessDependencies";
 import { draftKey, readDraft } from "@/lib/contextDraft";
 import { validateDocuments, type ContextDocument } from "@/lib/projectContext";
@@ -72,6 +72,7 @@ export default function ImpactView({ owner, repo, before, after, rows, partialTr
   const filtered = useMemo(()=>changes.filter(row=>row.key.toLowerCase().includes(query.trim().toLowerCase())),[changes,query]);
   const impact = useMemo(()=>active ? compareImpact(active,before,after) : undefined,[active,before,after]);
   const observedPaths = useMemo(()=>rows.map(row=>row.key),[rows]);
+  const tests = useMemo(()=>impact ? suggestTests(impact,rows.filter(row=>row.right).map(row=>row.key)) : [],[impact,rows]);
 
   useEffect(()=>{
     if (!loadContext || status === "loading") return;
@@ -119,7 +120,7 @@ export default function ImpactView({ owner, repo, before, after, rows, partialTr
       {contextError && <p role="alert" className="mt-3 text-xs text-rose-600 dark:text-rose-300">{contextError} <button onClick={()=>setAttempt(n=>n+1)} className="underline">Retry</button></p>}
       {mapping && <><p className="mt-3 text-xs text-slate-500">{requirements.length} candidate requirements among {mapping.requirements.length} reviewed{mapping.truncated?" (bounded)":""}. Context is shared across revisions, not a historical snapshot.</p>{requirements.length===0 && <p className="mt-2 text-sm text-slate-500">No candidate requirement found. Add and save project context or review manually.</p>}<div className="mt-3 max-h-64 space-y-2 overflow-y-auto">{requirements.map(req=><div key={req.key} className="rounded-lg border border-slate-200 p-3 text-xs dark:border-white/10"><p className="font-semibold text-indigo-600 dark:text-indigo-300">{req.id??"Requirement"} · {req.path}:{req.line}</p><p className="mt-1 break-words">{req.text.slice(0,400)}</p><p className="mt-1 break-all text-slate-500">Candidate: {req.matches.map(match=>match.path+` (${match.reason})`).join(", ")}</p></div>)}</div></>}
     </section>
-    <section className={panel}><h3 className="flex items-center gap-2 text-sm font-semibold"><ArrowDown size={16} className="text-indigo-500"/>Suggested retesting</h3><ul className="mt-3 space-y-2 text-sm"><li>• Review the changed file and its expected behavior.</li><li>• Check directly importing files first{direct.size ? ` (${direct.size} observed across both stages)` : ""}, then any indirect imports.</li><li>• Recheck linked business requirements and run relevant existing tests. Verify the actual behavior before marking anything broken.</li></ul></section>
+    <section className={panel}><h3 className="flex items-center gap-2 text-sm font-semibold"><ArrowDown size={16} className="text-indigo-500"/>Suggested retesting</h3><ul className="mt-3 space-y-2 text-sm"><li>• Review the changed file and its expected behavior.</li><li>• Check directly importing files first{direct.size ? ` (${direct.size} observed across both stages)` : ""}, then any indirect imports.</li><li>• Recheck linked business requirements and run relevant existing tests. Verify the actual behavior before marking anything broken.</li></ul>{tests.length>0 ? <div className="mt-3 rounded-lg bg-slate-100 p-3 dark:bg-white/5"><p className="text-xs font-semibold">Existing test files to inspect (name matches)</p><ul className="mt-2 space-y-1">{tests.map(path=><li key={path} className="break-all text-xs text-slate-600 dark:text-slate-300">{path}</li>)}</ul><p className="mt-2 text-xs text-slate-500">These are possible tests, not verified coverage.</p></div> : <p className="mt-3 text-xs text-slate-500">No matching test filenames were observed. Review the project test suite manually.</p>}</section>
     <ImpactAssistant key={JSON.stringify([active.key,userId])} owner={owner} repo={repo} row={active} impact={impact} before={before.commitSha} after={after.commitSha} ids={requirements.map(r=>r.id).filter((id):id is string=>Boolean(id))} canUseSavedContext={Boolean(userId&&documents?.length)}/>
   </div>;
 }

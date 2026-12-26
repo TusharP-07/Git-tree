@@ -76,3 +76,11 @@ Sampling limited: ${impact.before.limited || impact.after.limited}
 Candidate requirement IDs: ${requirementIds.slice(0, 8).join(", ")}
 Use the before/after evidence above; repository tools can inspect the after commit only. Clearly label any inference.`;
 }
+
+/** Existing test-file name matches are review suggestions, not verified coverage. */
+export function suggestTests(impact: ImpactResult, afterPaths: string[]) {
+  const stem = (path: string) => path.split("/").pop()!.toLowerCase().replace(/\.[^.]+$/, "").replace(/(?:[._-](?:test|spec))$|^(?:test|spec)[_-]/, "");
+  const stems = new Set(impact.paths.map(stem).filter(value => value.length >= 3 && !["index","main","route","page","app","test","spec"].includes(value)));
+  if (!stems.size) return [];
+  return [...new Set(afterPaths)].filter(path => /(?:^|\/)(?:tests?|__tests__|specs?)(?:\/|$)|(?:[._-](?:test|spec)\.[^/]+$)|(?:^|\/)test_[^/]+$/i.test(path) && stems.has(stem(path))).sort().slice(0, 12);
+}
