@@ -191,3 +191,11 @@ export async function fetchFileContent(
   }
   return content;
 }
+
+/** One immutable GitHub comparison request; the caller validates the merge base. */
+export async function fetchComparePayload(owner: string, repo: string, before: string, after: string, token?: string): Promise<unknown> {
+  if (!SHA_PATTERN.test(before) || !SHA_PATTERN.test(after)) throw new Error("Choose two resolved commits.");
+  const response = await fetch(`${repositoryUrl(owner, repo)}/compare/${before}...${after}?per_page=30&page=1`, githubFetchOptions(headersFor(token), token));
+  if (!response.ok) throw new Error(`GitHub could not provide edit details (${response.status}).`);
+  return response.json();
+}

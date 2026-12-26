@@ -65,3 +65,22 @@ test("folder graph aligns revisions, removes shared wrappers and preserves total
   assert.equal(overview.groups[1].removed, 1);
   assert.deepEqual(folderOverview([]), { root: "Repository", groups: [] });
 });
+
+test("edit explanations use exact GitHub records and reject a different merge base", () => {
+  const { summarizeComparePayload, fileChangeExplanation } = api;
+  const raw = { merge_base_commit: { sha: "a" }, files: [{ filename: "src/chat.ts", additions: 3, deletions: 2, patch: "@@ -1,3 +1,4 @@ export function sendChat()\n+private code" }], commits: [{ commit: { message: "Improve chat\nExtra notes" } }], total_commits: 1 };
+  assert.equal(summarizeComparePayload(raw, "b").available, false);
+  const summary = summarizeComparePayload(raw, "a");
+  assert.deepEqual(summary.commits, ["Improve chat"]);
+  assert.deepEqual(summary.files[0].symbols, ["sendChat"]);
+  assert.ok(!JSON.stringify(summary).includes("private code"));
+  assert.equal(fileChangeExplanation({ key: "src/chat.ts", left: file("src/chat.ts", "a"), right: file("src/chat.ts", "b"), status: "modified" }, summary.files[0]), "3 lines added, 2 removed. Edits near sendChat.");
+});
+
+test("connection sample can confirm an edge change when the same source was checked in both stages", () => {
+  const stage = edges => ({ commitSha: "a", nodes: ["src/a.ts"], edges, treeTruncated: false, totalSourceFiles: 100, analyzedFiles: 1, failedFiles: 0, allTargets: true, analyzedPaths: ["src/a.ts"] });
+  const a = stage([{ source: "src/a.ts", target: "src/b.ts" }]);
+  const b = stage([{ source: "src/a.ts", target: "src/c.ts" }]);
+  assert.deepEqual(countChanges(compareDependencies(a, b)), { added: 1, removed: 1, modified: 0, unchanged: 0, uncertain: 0 });
+  assert.equal(compareDependencies(a, { ...b, analyzedPaths: [] }).find(row => row.left).status, "uncertain");
+});

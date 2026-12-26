@@ -4,7 +4,7 @@ import type { SnapshotOverview, TechnologyDeclaration } from "@/types/repository
 export type ComparisonStatus = "added" | "removed" | "modified" | "unchanged" | "uncertain";
 export type ComparisonRow<T> = { key: string; left?: T; right?: T; status: ComparisonStatus };
 export type TreeStage = { commitSha: string; tree: GitTreeItem[]; truncated: boolean };
-export type DependencyStage = { commitSha: string; nodes: string[]; edges: { source: string; target: string }[]; treeTruncated: boolean; totalSourceFiles: number; analyzedFiles: number; failedFiles: number };
+export type DependencyStage = { commitSha: string; nodes: string[]; edges: { source: string; target: string }[]; treeTruncated: boolean; totalSourceFiles: number; analyzedFiles: number; failedFiles: number; analyzedPaths?: string[]; allTargets?: boolean };
 export const MAX_COMPARE_FILES = 25_000;
 
 function compare<T>(left: T[], right: T[], key: (value: T) => string, same: (a: T, b: T) => boolean, leftPartial: boolean, rightPartial: boolean): ComparisonRow<T>[] {
@@ -42,7 +42,13 @@ export function dependencyPartial(stage: DependencyStage) {
 }
 
 export function compareDependencies(left: DependencyStage, right: DependencyStage) {
-  return compare(left.edges, right.edges, e => JSON.stringify([e.source, e.target]), () => true, dependencyPartial(left), dependencyPartial(right));
+  const rows = compare(left.edges, right.edges, e => JSON.stringify([e.source, e.target]), () => true, dependencyPartial(left), dependencyPartial(right));
+  const a = new Set(left.allTargets && !left.treeTruncated ? left.analyzedPaths : []);
+  const b = new Set(right.allTargets && !right.treeTruncated ? right.analyzedPaths : []);
+  return rows.map(row => {
+    const source = (row.left ?? row.right)!.source;
+    return row.status === "uncertain" && a.has(source) && b.has(source) ? { ...row, status: row.left ? "removed" as const : "added" as const } : row;
+  });
 }
 
 export function countChanges<T>(rows: ComparisonRow<T>[]) {
@@ -80,4 +86,43 @@ export function folderOverview(rows: ComparisonRow<GitTreeItem>[], limit = 6) {
     visible.push(other);
   }
   return { root: prefix.join("/") || "Repository", groups: visible };
+}
+export type FileChangeEvidence = { path: string; additions: number; deletions: number; previousPath?: string; symbols: string[] };
+export type ChangeEvidence = { files: FileChangeEvidence[]; commits: string[]; available: boolean; limited: boolean };
+
+/** The comparison API describes merge-base to target; only use it for the selected baseline. */
+export function summarizeComparePayload(payload: unknown, before: string): ChangeEvidence {
+  const empty = { files: [], commits: [], available: false, limited: false };
+  if (!payload || typeof payload !== "object") return empty;
+  const data = payload as { merge_base_commit?: { sha?: string }; files?: unknown[]; commits?: { commit?: { message?: string } }[]; total_commits?: number };
+  if (data.merge_base_commit?.sha !== before || !Array.isArray(data.files)) return empty;
+  const files: FileChangeEvidence[] = [];
+  for (const raw of data.files.slice(0, 300)) {
+    if (!raw || typeof raw !== "object") continue;
+    const f = raw as { filename?: string; previous_filename?: string; additions?: number; deletions?: number; patch?: string };
+    if (typeof f.filename !== "string" || !Number.isSafeInteger(f.additions) || !Number.isSafeInteger(f.deletions) || f.additions! < 0 || f.deletions! < 0) continue;
+    const symbols = new Set<string>();
+    // Only extract named declarations from hunk headings; never return source code or raw patches.
+    if (typeof f.patch === "string") for (const line of f.patch.slice(0, 100_000).split("\n")) {
+      const name = line.match(/^@@[^\n]*?@@\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function|class|interface|type|def)\s+([A-Za-z_$][\w$]{0,63})\b/)?.[1];
+      if (name) symbols.add(name);
+      if (symbols.size >= 3) break;
+    }
+    files.push({ path: f.filename, additions: f.additions!, deletions: f.deletions!, previousPath: typeof f.previous_filename === "string" ? f.previous_filename : undefined, symbols: [...symbols] });
+  }
+  const commits = (Array.isArray(data.commits) ? data.commits : []).map(c => c.commit?.message?.split(/\r?\n/)[0].slice(0, 140)).filter((message): message is string => Boolean(message)).slice(-4).reverse();
+  return { files, commits, available: true, limited: data.files.length >= 300 || (data.total_commits ?? 0) > (data.commits?.length ?? 0) };
+}
+
+export function fileChangeExplanation(row: ComparisonRow<GitTreeItem>, evidence?: FileChangeEvidence) {
+  if (row.status === "uncertain") return "This file was not observed in both versions; its change cannot be confirmed.";
+  if (row.status === "unchanged") return "The file content and permissions are unchanged.";
+  if (row.status === "removed") return evidence?.previousPath === row.key ? "The file moved to a different path." : "This file is no longer present at this path.";
+  if (evidence?.previousPath && evidence.previousPath !== row.key) return `Moved from ${evidence.previousPath}; ${evidence.additions} lines added, ${evidence.deletions} removed.`;
+  if (row.status === "added") return evidence && evidence.additions ? `New file, with ${evidence.additions} lines added.` : "A new file was added to the project.";
+  const permissions = row.left?.mode !== row.right?.mode ? " File permissions also changed." : "";
+  if (row.left?.sha === row.right?.sha) return "File permissions changed; the content stayed the same.";
+  if (!evidence || !evidence.additions && !evidence.deletions) return `File contents changed.${permissions} Exact edits are not available.`;
+  const detail = `${evidence.additions} lines added, ${evidence.deletions} removed.`;
+  return `${detail}${evidence.symbols.length ? ` Edits near ${evidence.symbols.join(", ")}.` : ""}${permissions}`;
 }

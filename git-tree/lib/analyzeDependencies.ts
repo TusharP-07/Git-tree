@@ -28,12 +28,15 @@ async function mapWithConcurrency<T, R>(items: T[], mapper: (item: T) => Promise
 
 /** Reuse parsed content across public snapshots, but resolve imports against the current tree. */
 export async function analyzeDependencies(
-  owner: string, repo: string, snapshot: RepositoryTreeResult, token?: string
+  owner: string, repo: string, snapshot: RepositoryTreeResult, token?: string,
+  options?: { paths: string[]; limit: number; allTargets?: boolean }
 ) {
   const allPaths = new Set(snapshot.tree.filter(item => item.type === "blob").map(item => item.path));
   const sources = snapshot.tree.filter(item => item.type === "blob" && SUPPORTED_EXTENSIONS.has(extensionOf(item.path)));
   // Leave headroom for tree, revision and chat requests when unauthenticated.
-  const selected = sources.slice(0, token ? MAX_FILES_TO_PARSE : MAX_PUBLIC_FILES_TO_PARSE);
+  const cap = token ? MAX_FILES_TO_PARSE : MAX_PUBLIC_FILES_TO_PARSE;
+  const byPath = new Map(sources.map(file => [file.path, file]));
+  const selected = options ? [...new Set(options.paths)].slice(0, Math.min(cap, options.limit)).flatMap(path => byPath.has(path) ? [byPath.get(path)!] : []) : sources.slice(0, cap);
   const selectedPaths = new Set(selected.map(file => file.path));
 
   const analysis = await mapWithConcurrency(selected, async file => {
@@ -49,7 +52,7 @@ export async function analyzeDependencies(
       }
       const edges = parsed.imports
         .map(path => resolveImportPath(file.path, path, allPaths, extension === "py"))
-        .filter((target): target is string => target !== null && selectedPaths.has(target))
+        .filter((target): target is string => target !== null && (options?.allTargets || selectedPaths.has(target)))
         .map(target => ({ source: file.path, target }));
       return { feature: parsed.feature, edges, success: true };
     } catch {
@@ -67,5 +70,6 @@ export async function analyzeDependencies(
     totalSourceFiles: sources.length,
     analyzedFiles: analysis.filter(item => item.success).length,
     failedFiles: analysis.filter(item => !item.success).length,
+    ...(options?.allTargets ? { analyzedPaths: selected.filter((_, i) => analysis[i].success).map(file => file.path), allTargets: true } : {}),
   };
 }
