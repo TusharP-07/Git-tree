@@ -18,7 +18,7 @@ test("business requirements retain source lines and prioritize explicit file ref
   assert.equal(requirements[0].matches[0].reason, "path reference");
   assert.equal(requirements[0].matches[0].path, "src/refunds/refundService.ts");
   assert.equal(requirements[1].matches[0].path, "src/notification.ts");
-  assert.ok(!requirements[0].matches.some(m => m.path === "src/main.ts"));
+  assert.deepEqual(requirements[0].matches.map(m => m.path), ["src/refunds/refundService.ts"]);
 });
 
 test("ambiguous filenames and generic words do not fabricate matches", () => {

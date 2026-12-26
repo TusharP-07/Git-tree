@@ -28,9 +28,11 @@ export function mapBusinessRequirements(documents: ContextDocument[], paths: str
     const name = path.split("/").at(-1)!.toLowerCase();
     names.set(name, (names.get(name) ?? 0) + 1);
   }
+  const commonRoot = files.length && files.every(p => p.includes("/") && p.split("/")[0] === files[0].split("/")[0]) ? files[0].split("/")[0] : undefined;
   const index = files.map(path => {
     const parts = path.split("/");
     const name = parts.pop()!;
+    if (commonRoot) parts.shift();
     const stem = name.replace(/\.[^.]+$/, "");
     const terms = words(`${parts.slice(-2).join(" ")} ${stem}`);
     return { path, name, terms, unique: names.get(name.toLowerCase()) === 1 };
@@ -46,7 +48,7 @@ export function mapBusinessRequirements(documents: ContextDocument[], paths: str
       else if (shared.length >= 2 || shared.some(term => term.length >= 6)) ranked.push({ path: file.path, reason: "name overlap", terms: shared, score: shared.length * 3 });
     }
     ranked.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path));
-    return { ...req, key: `${req.path}:${req.line}`, matches: ranked.slice(0, MAX_MATCHES).map(({ path, reason, terms }) => ({ path, reason, terms })) };
+    return { ...req, key: `${req.path}:${req.line}`, matches: (ranked.some(match => match.reason !== "name overlap") ? ranked.filter(match => match.reason !== "name overlap") : ranked).slice(0, MAX_MATCHES).map(({ path, reason, terms }) => ({ path, reason, terms })) };
   });
   return { requirements, total: all.length, truncated: all.length > MAX_BUSINESS_REQUIREMENTS };
 }
