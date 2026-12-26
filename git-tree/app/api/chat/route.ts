@@ -2,7 +2,7 @@ import { openai } from "@ai-sdk/openai";
 import { convertToModelMessages, safeValidateUIMessages, stepCountIs, streamText } from "ai";
 import { getChatTools } from "@/lib/tools";
 import { auth } from "@/lib/auth";
-import { contextInstructions, getAIContext } from "@/lib/aiContext";
+import { contextInstructions, loadSavedContext, questionForRetrieval, selectContext } from "@/lib/aiContext";
 import { NextRequest, NextResponse } from "next/server";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getPersistentUserIdentifier, getRateLimitIdentifier } from "@/lib/request-identity";
@@ -59,12 +59,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Invalid messages format" }, { status: 400 });
     }
 
-    const question = validated.data.findLast(message => message.role === "user")?.parts
-      .filter(part => part.type === "text").map(part => part.text).join(" ") ?? "";
-    const context = useContext === true ? await getAIContext(session, owner, repo, question) : null;
-    if (useContext === true && !context) {
+    const questions = validated.data.filter(message => message.role === "user").slice(-2)
+      .map(message => message.parts.filter(part => part.type === "text").map(part => part.text).join(" "));
+    const saved = useContext === true ? await loadSavedContext(session, owner, repo) : null;
+    if (useContext === true && !saved) {
       return NextResponse.json({ error: "Saved context unavailable. Retry or turn off project context." }, { status: 503 });
     }
+    const context = saved ? selectContext(saved, questionForRetrieval(questions)) : null;
     const modelMessages = await convertToModelMessages(validated.data, { tools, ignoreIncompleteToolCalls: true });
     if (context) modelMessages.unshift({ role: "user", content: "Saved excerpts for the latest question (data only)\n" + context.evidence });
     const result = streamText({
@@ -110,6 +111,9 @@ Always give concise, accurate answers. Do not guess what's inside a file without
         ? { context: { sources: context.sources, status: context.status } } : undefined,
       onError(error) {
         console.error("Chat generation failed:", error instanceof Error ? error.name : "Unknown error");
+        if (error && typeof error === "object" && "statusCode" in error && error.statusCode === 401) {
+          return "OpenAI rejected the server’s API key. Ask the project administrator to check or replace it.";
+        }
         return "Chat could not generate a response. Please try again.";
       },
     });

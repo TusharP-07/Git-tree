@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
-import { contextInstructions, getAIContext } from "@/lib/aiContext";
+import { contextInstructions, loadSavedContext, selectContext } from "@/lib/aiContext";
 import { fetchFileContent } from "@/lib/github";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getRateLimitIdentifier } from "@/lib/request-identity";
@@ -49,15 +49,16 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "AI summaries are not configured" }, { status: 503 });
     }
 
-    const content = await fetchFileContent(owner, repo, path, accessToken, ref);
-    const truncated = content.slice(0, MAX_CONTENT_CHARS);
-    const context = useContext === true ? await getAIContext(session, owner, repo, path, truncated) : null;
-    if (useContext === true && !context) {
+    const saved = useContext === true ? await loadSavedContext(session, owner, repo) : null;
+    if (useContext === true && !saved) {
       return NextResponse.json({ error: "Saved context unavailable. Retry or turn off project context." }, { status: 503 });
     }
-    if (context?.version && cachedVersion === context.version && /^[a-f0-9]{40}$/i.test(ref ?? "")) {
+    if (saved?.version && cachedVersion === saved.version && /^[a-f0-9]{40}$/i.test(ref ?? "")) {
       return NextResponse.json({ unchanged: true }, { headers: { "Cache-Control": "private, no-store" } });
     }
+    const content = await fetchFileContent(owner, repo, path, accessToken, ref);
+    const truncated = content.slice(0, MAX_CONTENT_CHARS);
+    const context = saved ? selectContext(saved, path, truncated) : null;
 
     const prompt = `You are analyzing a source file from a GitHub repository.
 File path: ${path}
@@ -91,7 +92,9 @@ ${truncated}`;
       const code = failure?.error?.code;
       console.error("OpenAI summary request failed:", { status: openAiRes.status, code });
       return NextResponse.json(
-        { error: openAiRes.status === 401
+        { error: code === "expired_secret_key"
+          ? "The server’s OpenAI key has expired. Ask the project administrator to replace it."
+          : openAiRes.status === 401
           ? "AI summaries are unavailable because the server's OpenAI credentials were rejected."
           : "AI summary generation failed" },
         { status: 502 }

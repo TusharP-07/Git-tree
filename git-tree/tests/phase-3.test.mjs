@@ -27,6 +27,14 @@ function contextFor(db) {
 }
 const { rankExcerpts } = contextFor(null);
 
+test("follow-ups retain the previous requirement, independent questions drop it", () => {
+  const { questionForRetrieval } = contextFor(null);
+  const prior = "Explain BR-42";
+  const followUp = questionForRetrieval([prior, "Where is it implemented?"]);
+  assert.equal(rankExcerpts(documents, followUp)[0].line, 2);
+  assert.equal(questionForRetrieval([prior, "How do users register?"]), "How do users register?");
+});
+
 test("matching recognizes requirement IDs, code identifiers and original lines", () => {
   const [hit] = rankExcerpts(documents, "Explain BR_42");
   assert.deepEqual(hit, { id: "S1", path: "spec.md", line: 2, text: "BR-42: Refunds must have approval." });
@@ -50,8 +58,10 @@ function setup(t) {
   process.env.OPENAI_API_KEY = "test";
   t.after(() => { if (key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = key; });
   const state = { user: "alice", allowed: true, lookups: 0, prompts: [], scopes: [], history: [], documents };
+  state.fileReads = 0;
   t.mock.method(globalThis, "fetch", async (url, options) => {
     if (url === "https://api.openai.com/v1/responses") {
+      if (state.expired) return Response.json({ error: { code: "expired_secret_key" } }, { status: 401 });
       state.prompts.push(JSON.parse(options.body));
       return Response.json({ output: [{ type: "message", content: [{ type: "output_text", text: "Refund approval [S1]" }] }] });
     }
@@ -83,7 +93,10 @@ function setup(t) {
     "@/lib/tools": { getChatTools: () => ({}) },
     "@/lib/request-identity": { getRateLimitIdentifier: () => "test", getPersistentUserIdentifier: () => state.user },
     "@/lib/rate-limit": { checkRateLimit: async () => ({ success: true }) },
-    "@/lib/github": { resolveRepoRevision: async () => ({ commitSha: "abc" }), fetchFileContent: async () => "function refundApproval() {}" },
+    "@/lib/github": { resolveRepoRevision: async () => ({ commitSha: "abc" }), fetchFileContent: async () => {
+      state.fileReads++;
+      return "function refundApproval() {}";
+    } },
     "@ai-sdk/openai": { openai: () => model }, ai,
   };
   const summary = load("app/api/summary/route.ts", mocks);
@@ -100,12 +113,22 @@ test("a pinned summary reuses the model result only after verifying the current 
   const { state, summary } = setup(t);
   const ref = "a".repeat(40);
   assert.deepEqual(await (await summary(true, { ref, cachedVersion: "v1" })).json(), { unchanged: true });
+  assert.equal(state.fileReads, 0);
   assert.equal(state.prompts.length, 0);
   await summary(true, { ref, cachedVersion: "older" });
   await summary(true, { ref: "main", cachedVersion: "v1" });
   assert.equal(state.prompts.length, 2);
   state.allowed = false;
   assert.equal((await summary(true, { ref, cachedVersion: "v1" })).status, 503);
+  assert.equal(state.fileReads, 2);
+});
+
+test("expired credentials produce a useful summary error without exposing provider data", async t => {
+  const { state, summary } = setup(t);
+  state.expired = true;
+  const response = await summary(true);
+  assert.equal(response.status, 502);
+  assert.match((await response.json()).error, /key has expired/);
 });
 
 test("summaries require explicit opt-in, use verified scope and return source labels only", async t => {
