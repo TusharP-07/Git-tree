@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, GitCommitHorizontal, X } from "lucide-react";
 import { isValidRevision } from "@/lib/validation";
@@ -65,6 +65,7 @@ function HistoryList({ owner, repo, kind, onSelect }: { owner: string; repo: str
 }
 
 export default function RevisionPicker({ owner, repo, label, onSelect }: { owner: string; repo: string; label: string; onSelect: (ref?: string, label?: string) => void }) {
+  const manualId = useId();
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState<HistoryKind>("commits");
   const [manual, setManual] = useState("");
@@ -96,12 +97,12 @@ export default function RevisionPicker({ owner, repo, label, onSelect }: { owner
   const choose = (ref?: string, title?: string) => { setOpen(false); setError(""); onSelect(ref, title); };
   const close = () => { setOpen(false); triggerRef.current?.focus(); };
   return (
-    <div className="relative" onKeyDown={event => { if (event.key === "Escape") close(); }}>
+    <div className="relative" onKeyDown={event => { if (event.key === "Escape" && open) { event.stopPropagation(); close(); } }}>
       <button ref={triggerRef} type="button" aria-expanded={open} aria-haspopup="dialog" onClick={event => {
         if (open) { close(); return; }
         setPosition(getPopoverPosition(event.currentTarget.getBoundingClientRect(), window.innerWidth, window.innerHeight));
         setOpen(true);
-      }} className="flex max-w-52 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-white/10 dark:bg-[#121a2e] dark:text-slate-200">
+      }} className="flex max-w-[min(13rem,100%)] items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-white/10 dark:bg-[#121a2e] dark:text-slate-200">
         <GitCommitHorizontal size={16} className="shrink-0 text-indigo-500" />
         <span className="truncate">{label}</span><ChevronDown size={14} className="shrink-0" />
       </button>
@@ -120,8 +121,8 @@ export default function RevisionPicker({ owner, repo, label, onSelect }: { owner
           if (!isValidRevision(ref)) { setError("Enter a valid commit SHA, branch or tag."); return; }
           choose(ref, ref);
         }}>
-          <label htmlFor="manual-revision" className="mb-1 block text-xs font-medium">Commit SHA, branch or tag</label>
-          <div className="flex gap-2"><input id="manual-revision" value={manual} onChange={event => setManual(event.target.value)} placeholder="e.g. v1.0 or a commit SHA" className="min-w-0 flex-1 rounded-md border border-slate-200 bg-transparent px-2 py-2 text-sm dark:border-white/15" />
+          <label htmlFor={manualId} className="mb-1 block text-xs font-medium">Commit SHA, branch or tag</label>
+          <div className="flex gap-2"><input id={manualId} value={manual} onChange={event => setManual(event.target.value)} placeholder="e.g. v1.0 or a commit SHA" className="min-w-0 flex-1 rounded-md border border-slate-200 bg-transparent px-2 py-2 text-sm dark:border-white/15" />
           <button type="submit" className="rounded-md bg-indigo-600 px-3 text-sm font-semibold text-white">View</button></div>
           {error && <p role="alert" className="mt-1 text-xs text-rose-500">{error}</p>}
         </form>

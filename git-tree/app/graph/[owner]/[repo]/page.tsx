@@ -13,6 +13,7 @@ import RevisionPicker from "@/components/RevisionPicker";
 import SnapshotPanel from "@/components/SnapshotPanel";
 import ProjectContext from "@/components/ProjectContext";
 import BusinessLens, { type BusinessFocus } from "@/components/BusinessLens";
+import RevisionComparison from "@/components/RevisionComparison";
 import { ListChecks } from "lucide-react";
 import { buildTreeGraph } from "@/lib/buildTree";
 import type { DataFlow, FileNodeData, GitTreeItem } from "@/types";
@@ -150,6 +151,7 @@ function RepositoryWorkspace({ owner, repo, initialRef, selectionLabel, onSelect
           <RevisionPicker owner={owner} repo={repo} label={selectionLabel} onSelect={onSelectRevision} />
           <ModeToggle mode={mode} onChange={(nextMode) => { if (nextMode === mode) return; setError(""); setMode(nextMode); if (nextMode === "tree") { setBusinessOpen(false); setBusinessFocus(null); } }} />
           <SnapshotPanel key={revision ?? "loading"} owner={owner} repo={repo} revision={revision} />
+          <RevisionComparison owner={owner} repo={repo} revision={revision} />
           <ProjectContext owner={owner} repo={repo} onSaved={() => { setContextGeneration(value => value + 1); setBusinessFocus(null); }} />
           <button type="button" disabled={!revision} aria-pressed={businessOpen} onClick={() => { setError(""); setMode("dependency"); setBusinessOpen(v => !v); setBusinessFocus(null); }} className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium disabled:opacity-50 ${businessOpen ? "border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300" : "border-slate-200 bg-white text-slate-700 dark:border-white/10 dark:bg-[#121a2e] dark:text-slate-200"}`}><ListChecks size={16} />Business view</button>
           <button 
