@@ -5,6 +5,51 @@ import { isSafeRepositoryPath, isValidRepository, isValidRevision } from "@/lib/
 const GITHUB_API = "https://api.github.com";
 const PUBLIC_REVALIDATE_SECONDS = 300;
 
+// Best-effort guest budget per server instance. Never share a user's quota.
+let guestPending = 0;
+let guestWindow = { reset: 0, remaining: Infinity };
+export class GitHubLimit extends Error {
+  constructor(public retryAt: number, guest: boolean, reserve = false) {
+    const when = new Date(retryAt).toISOString().slice(11, 19);
+    super((reserve ? "GitHub guest quota is low. Bulk scans paused to keep history available." : "GitHub API rate limit reached.") +
+      " Retry after " + when + " UTC." + (guest ? " Sign in with GitHub for a separate quota." : ""));
+  }
+}
+
+export function githubLimitResponse(error: unknown) {
+  if (!(error instanceof GitHubLimit)) return null;
+  return Response.json({ error: error.message, retryAt: error.retryAt }, {
+    status: 429, headers: { "Cache-Control": "private, no-store", "Retry-After": String(Math.max(1, Math.ceil((error.retryAt - Date.now()) / 1000))) },
+  });
+}
+
+async function githubRequest(url: string, options: RequestInit, bulk = false) {
+  const guest = options.cache !== "no-store";
+  const now = Date.now();
+  if (guest && guestWindow.reset > now) {
+    if (guestWindow.remaining <= 0 || (bulk && guestWindow.remaining - guestPending <= 8)) {
+      throw new GitHubLimit(guestWindow.reset, true, guestWindow.remaining > 0);
+    }
+  }
+  if (guest) guestPending++;
+  let response: Response;
+  try { response = await fetch(url, options); }
+  finally { if (guest) guestPending--; }
+  const remaining = response.headers.get("x-ratelimit-remaining");
+  const reset = Number(response.headers.get("x-ratelimit-reset")) * 1000;
+  if (guest && remaining !== null && reset > Date.now() && Number.isFinite(Number(remaining))) {
+    if (guestWindow.reset <= Date.now()) guestWindow = { reset, remaining: Number(remaining) };
+    else if (guestWindow.reset === reset) guestWindow.remaining = Math.min(guestWindow.remaining, Number(remaining));
+  }
+  if (response.status === 429 || (response.status === 403 && (remaining === "0" || response.headers.has("retry-after")))) {
+    const seconds = Number(response.headers.get("retry-after"));
+    const retryAt = remaining === "0" && reset > Date.now() ? reset : Date.now() + (seconds > 0 ? seconds : 60) * 1000;
+    if (guest) guestWindow = { remaining: 0, reset: retryAt };
+    throw new GitHubLimit(retryAt, guest);
+  }
+  return response;
+}
+
 function githubFetchOptions(headers: Record<string, string>, accessToken?: string): RequestInit {
   // Authenticated responses are user-specific and must not enter the shared data cache.
   if (accessToken) return { headers, cache: "no-store" };
@@ -70,7 +115,7 @@ export async function fetchRepoHistory(
     throw new Error("Invalid history request");
   }
   const query = new URLSearchParams({ per_page: "20", page: String(page) });
-  const response = await fetch(`${repositoryUrl(owner, repo)}/${kind}?${query}`, githubFetchOptions(headersFor(token), token));
+  const response = await githubRequest(`${repositoryUrl(owner, repo)}/${kind}?${query}`, githubFetchOptions(headersFor(token), token));
   if (!response.ok) throw new Error(`Could not load ${kind} (${response.status})`);
   const data = await response.json();
   if (!Array.isArray(data)) throw new Error("GitHub returned invalid repository history");
@@ -136,7 +181,7 @@ export async function resolveRepoRevision(owner: string, repo: string, accessTok
   const options = githubFetchOptions(headersFor(accessToken), accessToken);
   // Listing one commit defaults to the repository's current default branch.
   const endpoint = ref ? "/commits/" + encodeURIComponent(ref) : "/commits?per_page=1";
-  const response = await fetch(repoUrl + endpoint, options);
+  const response = await githubRequest(repoUrl + endpoint, options);
   if (!response.ok) throw new Error(`Repository revision not found or inaccessible (${response.status})`);
   const payload = await response.json();
   const data = ref ? payload : payload?.[0];
@@ -156,7 +201,7 @@ export async function fetchRepoTree(owner: string, repo: string, accessToken?: s
   const cached = await readPublicCache<Pick<RepositoryTreeResult, "tree" | "truncated">>(cacheKey, accessToken);
   if (cached) return { ...cached, ...revision };
 
-  const response = await fetch(
+  const response = await githubRequest(
     `${repositoryUrl(owner, repo)}/git/trees/${revision.treeSha}?recursive=1`,
     githubFetchOptions(headersFor(accessToken), accessToken)
   );
@@ -170,7 +215,7 @@ export async function fetchRepoTree(owner: string, repo: string, accessToken?: s
 
 /** Read a specific commit when available; default reads first resolve to a commit. */
 export async function fetchFileContent(
-  owner: string, repo: string, path: string, accessToken?: string, ref?: string
+  owner: string, repo: string, path: string, accessToken?: string, ref?: string, bulk = false
 ): Promise<string> {
   const url = repositoryUrl(owner, repo);
   const encodedPath = contentPath(path);
@@ -180,9 +225,9 @@ export async function fetchFileContent(
   const cacheKey = `v2:file-content:${owner}:${repo}:${commitSha}:${encodedPath}`;
   const cached = await readPublicCache<{ content: string }>(cacheKey, accessToken);
   if (cached && typeof cached.content === "string") return cached.content;
-  const response = await fetch(
+  const response = await githubRequest(
     `${url}/contents/${encodedPath}?ref=${encodeURIComponent(commitSha)}`,
-    githubFetchOptions(headersFor(accessToken, "application/vnd.github.raw+json"), accessToken)
+    githubFetchOptions(headersFor(accessToken, "application/vnd.github.raw+json"), accessToken), bulk
   );
   if (!response.ok) throw new Error(`Failed to fetch file content (${response.status})`);
   const content = await response.text();
@@ -195,7 +240,7 @@ export async function fetchFileContent(
 /** One immutable GitHub comparison request; the caller validates the merge base. */
 export async function fetchComparePayload(owner: string, repo: string, before: string, after: string, token?: string): Promise<unknown> {
   if (!SHA_PATTERN.test(before) || !SHA_PATTERN.test(after)) throw new Error("Choose two resolved commits.");
-  const response = await fetch(`${repositoryUrl(owner, repo)}/compare/${before}...${after}?per_page=30&page=1`, githubFetchOptions(headersFor(token), token));
+  const response = await githubRequest(`${repositoryUrl(owner, repo)}/compare/${before}...${after}?per_page=30&page=1`, githubFetchOptions(headersFor(token), token));
   if (!response.ok) throw new Error(`GitHub could not provide edit details (${response.status}).`);
   return response.json();
 }

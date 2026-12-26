@@ -1,3 +1,4 @@
+import { githubLimitResponse } from "@/lib/github";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { fetchRepoHistory, isHistoryKind } from "@/lib/github";
@@ -22,6 +23,8 @@ export async function GET(request: NextRequest) {
     const result = await fetchRepoHistory(owner, repo, kind, page, session?.accessToken);
     return NextResponse.json(result, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
+    const limited = githubLimitResponse(error);
+    if (limited) return limited;
     return NextResponse.json({ error: error instanceof Error ? error.message : "Could not load history" }, { status: 502 });
   }
 }

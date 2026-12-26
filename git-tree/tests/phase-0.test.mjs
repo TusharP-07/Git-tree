@@ -156,3 +156,31 @@ test("public and authenticated analysis stop at their configured bounds", async 
   assert.equal(authResult.nodes.length, 60);
 });
 
+
+test("guest quota preserves history, reports reset and isolates authenticated requests", async () => {
+  setup();
+  const { fetchRepoHistory, githubLimitResponse } = load("lib/github.ts");
+  const reset = Math.ceil(Date.now() / 1000) + 300;
+  let hits = 0;
+  globalThis.fetch = async (_url, init) => {
+    hits++;
+    if (init.headers.Authorization) return Response.json([]);
+    return Response.json([], { status: hits === 1 ? 200 : 403, headers: {
+      "x-ratelimit-remaining": hits === 1 ? "8" : "0", "x-ratelimit-reset": String(reset),
+    } });
+  };
+  await fetchRepoHistory("owner", "repo", "commits", 1);
+  await assert.rejects(analyzeDependencies("owner", "repo", snapshot), /Bulk scans paused/);
+  assert.equal(hits, 1);
+  const history = () => fetchRepoHistory("owner", "repo", "branches", 1);
+  const error = await history().catch(err => err);
+  const response = githubLimitResponse(error);
+  assert.equal(response.status, 429);
+  assert.ok(Number(response.headers.get("Retry-After")) > 0);
+  assert.equal((await response.json()).retryAt, reset * 1000);
+  await assert.rejects(history(), /rate limit/);
+  assert.equal(hits, 2);
+  await fetchRepoHistory("owner", "repo", "branches", 1, "private");
+  assert.equal(hits, 3);
+  assert.equal(githubLimitResponse(new Error("Forbidden")), null);
+});

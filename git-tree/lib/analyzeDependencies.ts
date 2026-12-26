@@ -1,4 +1,4 @@
-import { fetchFileContent, readPublicCache, writePublicCache, type RepositoryTreeResult } from "./github";
+import { GitHubLimit, fetchFileContent, readPublicCache, writePublicCache, type RepositoryTreeResult } from "./github";
 import { extractImports, resolveImportPath } from "./parseImports";
 import { classifyDependencyFeature, type DependencyFeature } from "./dependencyFeatures";
 
@@ -46,7 +46,7 @@ export async function analyzeDependencies(
     try {
       let parsed = await readPublicCache<ParsedFile>(key, token);
       if (!parsed) {
-        const content = await fetchFileContent(owner, repo, file.path, token, snapshot.commitSha);
+        const content = await fetchFileContent(owner, repo, file.path, token, snapshot.commitSha, true);
         parsed = { imports: extractImports(content, extension), feature: classifyDependencyFeature(file.path, content) };
         await writePublicCache(key, parsed, token);
       }
@@ -55,7 +55,8 @@ export async function analyzeDependencies(
         .filter((target): target is string => target !== null && (options?.allTargets || selectedPaths.has(target)))
         .map(target => ({ source: file.path, target }));
       return { feature: parsed.feature, edges, success: true };
-    } catch {
+    } catch (error) {
+      if (error instanceof GitHubLimit) throw error;
       return { feature: classifyDependencyFeature(file.path, ""), edges: [], success: false };
     }
   });

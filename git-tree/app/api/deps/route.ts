@@ -1,3 +1,4 @@
+import { githubLimitResponse } from "@/lib/github";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { fetchRepoTree } from "@/lib/github";
@@ -22,6 +23,8 @@ export async function GET(request: NextRequest) {
     const result = await analyzeDependencies(owner, repo, snapshot, session?.accessToken);
     return NextResponse.json(result, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
+    const limited = githubLimitResponse(error);
+    if (limited) return limited;
     const message = error instanceof Error ? error.message : "Failed to analyze dependencies";
     return NextResponse.json({ error: message }, { status: 502 });
   }

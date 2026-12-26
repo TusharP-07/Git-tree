@@ -1,4 +1,4 @@
-import { fetchRepoTree, fetchFileContent, readPublicCache, writePublicCache, type RepositoryTreeResult } from "./github";
+import { GitHubLimit, fetchRepoTree, fetchFileContent, readPublicCache, writePublicCache, type RepositoryTreeResult } from "./github";
 import type { ConfigurationSignal, SnapshotOverview, TechnologyDeclaration } from "@/types/repository";
 
 const MAX_MANIFEST_BYTES = 128 * 1024;
@@ -106,7 +106,7 @@ export async function analyzeSnapshot(owner: string, repo: string, snapshot: Rep
           pending = (async () => {
             const cached = await readPublicCache<ParsedManifest>(key, token);
             if (cached) return cached;
-            const content = await fetchFileContent(owner, repo, file.path, token, snapshot.commitSha);
+            const content = await fetchFileContent(owner, repo, file.path, token, snapshot.commitSha, true);
             if (content.length > MAX_MANIFEST_BYTES) throw new Error("Manifest exceeds analysis limit");
             const parsed = parseManifest(kind, content);
             await writePublicCache(key, parsed, token);
@@ -116,7 +116,8 @@ export async function analyzeSnapshot(owner: string, repo: string, snapshot: Rep
         }
         const parsed = await pending;
         return { declarations: parsed.declarations.map(item => ({ ...item, source: file.path })), status: parsed.limited ? "limited" as const : "ok" as const };
-      } catch {
+      } catch (error) {
+        if (error instanceof GitHubLimit) throw error;
         return { declarations: [], status: "failed" as const };
       }
     }));

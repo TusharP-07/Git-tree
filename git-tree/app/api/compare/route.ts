@@ -1,3 +1,4 @@
+import { githubLimitResponse } from "@/lib/github";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { fetchComparePayload, fetchRepoTree } from "@/lib/github";
@@ -44,6 +45,8 @@ export async function GET(request: NextRequest) {
     const b = before === after ? a : await analyzeDependencies(owner, repo, right, token, options);
     return NextResponse.json({ left: a, right: b }, { headers: responseHeaders });
   } catch (error) {
+    const limited = githubLimitResponse(error);
+    if (limited) return limited;
     return NextResponse.json({ error: error instanceof Error ? error.message : "Could not complete comparison." }, { status: 502, headers: responseHeaders });
   }
 }

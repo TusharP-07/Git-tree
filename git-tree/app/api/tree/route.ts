@@ -1,3 +1,4 @@
+import { githubLimitResponse } from "@/lib/github";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { fetchRepoTree } from "@/lib/github";
@@ -35,6 +36,8 @@ export async function GET(request: NextRequest) {
     const snapshot = await fetchRepoTree(owner, repo, accessToken, ref);
     return NextResponse.json(snapshot, { headers: { "Cache-Control": "private, no-store" } });
   } catch (err) {
+    const limited = githubLimitResponse(err);
+    if (limited) return limited;
     console.error("[tree] error:", err);
     const message = err instanceof Error ? err.message : "Failed to fetch repository";
     return NextResponse.json({ error: message }, { status: 502 });
