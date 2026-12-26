@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ReactFlow, {
   Background,
   MarkerType,
@@ -13,7 +13,7 @@ import "reactflow/dist/style.css";
 import { Maximize2, Move, RotateCcw, SlidersHorizontal, ZoomIn, ZoomOut } from "lucide-react";
 import FileNode from "./FileNode";
 import type { FileNodeData } from "@/types";
-import { layoutGraph } from "@/lib/layoutGraph";
+import { layoutGraph, layoutTree } from "@/lib/layoutGraph";
 import { dependencyFeatureLabels, type DependencyFeature } from "@/lib/dependencyFeatures";
 
 interface GraphCanvasProps {
@@ -27,7 +27,7 @@ interface GraphCanvasProps {
 
 const nodeTypes = { fileNode: FileNode };
 
-export default function GraphCanvas({ nodes, edges, mode, onNodeClick, activeFeature = "all", onFeatureChange }: GraphCanvasProps) {
+export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, activeFeature = "all", onFeatureChange }: GraphCanvasProps) {
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
   const [hiddenExtensions, setHiddenExtensions] = useState<Set<string>>(new Set());
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
@@ -81,8 +81,8 @@ export default function GraphCanvas({ nodes, edges, mode, onNodeClick, activeFea
 
   const laidOutGraph = useMemo(() => {
     const visibleEdges = edges.filter((edge) => visibleTreeNodeIds.has(edge.source) && visibleTreeNodeIds.has(edge.target));
-    return layoutGraph(visibleTreeNodes, visibleEdges, "TB");
-  }, [edges, visibleTreeNodeIds, visibleTreeNodes]);
+    return isTreeView ? layoutTree(visibleTreeNodes, visibleEdges) : layoutGraph(visibleTreeNodes, visibleEdges, "TB");
+  }, [edges, visibleTreeNodeIds, visibleTreeNodes, isTreeView]);
 
   const displayedNodes = useMemo(
     () => laidOutGraph.nodes.map((node) => ({
@@ -243,6 +243,7 @@ export default function GraphCanvas({ nodes, edges, mode, onNodeClick, activeFea
       <ReactFlow
         key={`${mode}:${filterKey}`}
         defaultNodes={displayedNodes}
+        onlyRenderVisibleElements={displayedNodes.length > 150}
         edges={displayedEdges}
         deleteKeyCode={null}
         nodeTypes={nodeTypes}
@@ -259,5 +260,4 @@ export default function GraphCanvas({ nodes, edges, mode, onNodeClick, activeFea
       </ReactFlow>
     </div>
   );
-}
-
+});

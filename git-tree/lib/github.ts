@@ -100,35 +100,47 @@ function headersFor(accessToken?: string, accept = "application/vnd.github+json"
   return headers;
 }
 
+// A slow optional cache must not add a timeout for every file in a repository.
+let cacheRetryAt = 0;
+async function cacheOperation<T>(request: () => Promise<T>): Promise<T | null> {
+  if (Date.now() < cacheRetryAt) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([request(), new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("Cache deadline")), 600);
+    })]);
+  } catch {
+    cacheRetryAt = Date.now() + 15_000;
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Never read or write shared Redis entries for authenticated GitHub requests. */
 export async function readPublicCache<T>(key: string, token?: string): Promise<T | null> {
-  if (!redis || token) return null;
-  try { return await redis.get<T>(key); }
-  catch { return null; }
+  const client = redis;
+  if (!client || token) return null;
+  return cacheOperation(() => client.get<T>(key));
 }
 
 export async function writePublicCache<T>(key: string, value: T, token?: string, ttl = REDIS_CACHE_TTL) {
-  if (!redis || token) return;
-  try { await redis.setex(key, ttl, value); }
-  catch { /* Cache failure must not prevent repository exploration. */ }
+  const client = redis;
+  if (!client || token) return;
+  await cacheOperation(() => client.setex(key, ttl, value));
 }
 
 export async function resolveRepoRevision(owner: string, repo: string, accessToken?: string, ref?: string): Promise<RepositoryRevision> {
   if (ref !== undefined && !isValidRevision(ref)) throw new Error("Invalid repository revision");
   const repoUrl = repositoryUrl(owner, repo);
   const options = githubFetchOptions(headersFor(accessToken), accessToken);
-  let revision = ref;
-  if (!revision) {
-    const response = await fetch(repoUrl, options);
-    if (!response.ok) throw new Error(`Repository not found or inaccessible (${response.status})`);
-    const metadata = await response.json();
-    revision = metadata.default_branch;
-    if (!isValidRevision(revision)) throw new Error("Repository has no valid default branch");
-  }
-
-  const response = await fetch(`${repoUrl}/commits/${encodeURIComponent(revision)}`, options);
+  // Listing one commit defaults to the repository's current default branch.
+  const endpoint = ref ? "/commits/" + encodeURIComponent(ref) : "/commits?per_page=1";
+  const response = await fetch(repoUrl + endpoint, options);
   if (!response.ok) throw new Error(`Repository revision not found or inaccessible (${response.status})`);
-  const data = await response.json();
+  const payload = await response.json();
+  const data = ref ? payload : payload?.[0];
+  if (!data) throw new Error("Repository has no commits");
   const commitSha = data.sha;
   const treeSha = data.commit?.tree?.sha;
   if (typeof commitSha !== "string" || typeof treeSha !== "string" ||
