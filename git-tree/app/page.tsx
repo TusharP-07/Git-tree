@@ -1,21 +1,13 @@
 import Navbar from "@/components/Navbar";
 import UrlInput from "@/components/UrlInput";
-import DotGrid from "@/components/DotGrid";
+import CircuitBackground from "@/components/CircuitBackground";
 import BlurText from "@/components/BlurText";
 import AnimatedContent from "@/components/AnimatedContent";
 
 export default function HomePage() {
   return (
     <div className="home-page relative flex min-h-screen flex-col overflow-hidden bg-slate-50 dark:bg-[#090b14]">
-      <div className="absolute inset-0 -z-10 opacity-70 dark:opacity-35">
-        <DotGrid
-          dotSize={3}
-          gap={28}
-          baseColor="#52525b"
-          activeColor="#4F46E5"
-          proximity={120}
-        />
-      </div>
+      <CircuitBackground />
 
       <Navbar />
 

@@ -1,0 +1,32 @@
+.board {
+  --pad: #f8fafc;
+  --pulse: #0891b2;
+  mask-image: radial-gradient(ellipse 48% 46% at 50% 54%, transparent 12%, #000 98%);
+}
+
+:global(.dark) .board {
+  --pad: #090b14;
+  --pulse: #67e8f9;
+}
+
+.highlight {
+  mask-image: radial-gradient(circle 145px at var(--spot, -200px -200px), #000, transparent);
+  opacity: .8;
+}
+
+.signal {
+  stroke: var(--pulse);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-dasharray: 6 105;
+  animation: travel linear infinite;
+}
+
+@keyframes travel {
+  from { stroke-dashoffset: 7; }
+  to { stroke-dashoffset: -104; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .signal, .highlight { display: none; }
+}
