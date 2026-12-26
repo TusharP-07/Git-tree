@@ -142,7 +142,7 @@ function RepositoryWorkspace({ owner, repo, initialRef, selectionLabel, onSelect
         </div>
         <div className="flex flex-wrap items-center gap-2 sm:justify-end">
           <RevisionPicker owner={owner} repo={repo} label={selectionLabel} onSelect={onSelectRevision} />
-          <ModeToggle mode={mode} onChange={(nextMode) => { if (nextMode === mode) return; setError(""); setMode(nextMode); setActiveFeature("all"); }} />
+          <ModeToggle mode={mode} onChange={(nextMode) => { if (nextMode === mode) return; setError(""); setMode(nextMode); }} />
           <SnapshotPanel key={revision ?? "loading"} owner={owner} repo={repo} revision={revision} />
           <ProjectContext owner={owner} repo={repo} />
           <button 
@@ -161,7 +161,17 @@ function RepositoryWorkspace({ owner, repo, initialRef, selectionLabel, onSelect
         {!graph && !error && <LoadingSpinner text={mode === "tree" ? "Building file tree…" : "Mapping dependencies…"} />}
         {error && <p className="rounded-2xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-700 dark:border-rose-400/20 dark:bg-rose-500/10 dark:text-rose-200">{error}</p>}
         {graph?.notice && <p className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-300/20 dark:bg-amber-400/10 dark:text-amber-100">{graph.notice}</p>}
-        {graph && <GraphCanvas key={`${mode}:${owner}:${repo}`} nodes={graph.nodes} edges={graph.edges} mode={mode} activeFeature={activeFeature} onFeatureChange={setActiveFeature} onNodeClick={handleNodeClick} />}
+        {(["tree", "dependency"] as const).map(view => {
+          const loaded = graphs[view];
+          if (!loaded) return null;
+          // Keep each initialized viewport, selection and layout for this revision.
+          return <div key={view} inert={view !== mode}
+            className={view === mode ? "relative h-full motion-safe:animate-in motion-safe:fade-in duration-200" : "invisible pointer-events-none absolute inset-3 opacity-0 sm:inset-5"}>
+            <GraphCanvas nodes={loaded.nodes} edges={loaded.edges} mode={view}
+              activeFeature={view === "dependency" ? activeFeature : "all"}
+              onFeatureChange={setActiveFeature} onNodeClick={handleNodeClick} />
+          </div>;
+        })}
         
         <SidePanel 
           key={revision ?? "loading"}

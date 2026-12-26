@@ -11,6 +11,20 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(import.meta.url);
 const cachedModules = new Map();
 const cache = new Map();
+test("tree layout keeps separate roots, centers parents, and preserves input positions", () => {
+  const { layoutTree } = load("lib/layoutGraph.ts");
+  const nodes = ["dir/a", "dir", "dir/b", "dir/b/c", "other"].map(id => ({ id, position: { x: 0, y: 0 } }));
+  const edges = [["dir","dir/a"], ["dir","dir/b"], ["dir/b","dir/b/c"]].map(([source,target]) => ({ source, target }));
+  const result = layoutTree(nodes, edges);
+  const [a, dir, b, c, other] = result.nodes.map(n => n.position);
+  assert.equal(dir.x, (a.x + b.x) / 2);
+  assert.ok(a.x < b.x && b.x < other.x);
+  assert.ok(dir.y === other.y && b.y === a.y && a.y > dir.y && c.y > b.y);
+  assert.equal(b.x, c.x);
+  assert.equal(result.edges, edges);
+  assert.ok(nodes.every(n => !n.position.x && !n.position.y));
+  assert.deepEqual(layoutTree([], []), { nodes: [], edges: [] });
+});
 let cacheReads = 0;
 let cacheWrites = 0;
 function load(relative) {
@@ -50,7 +64,9 @@ function setup() {
   globalThis.fetch = async (input, options) => {
     const url = new URL(input);
     calls.push({ url, options });
-    if (url.pathname.endsWith("/repos/owner/repo")) return Response.json({ default_branch: "main" });
+    if (url.pathname.endsWith("/commits") && url.searchParams.get("per_page") === "1") {
+      return Response.json([{ sha: nextCommit, commit: { tree: { sha: nextCommit === a ? treeA : treeB } } }]);
+    }
     if (url.pathname.includes("/commits/")) {
       const ref = decodeURIComponent(url.pathname.split("/commits/")[1]);
       const sha = ref === "main" ? nextCommit : ref === "release/v2" ? b : ref;
@@ -75,6 +91,7 @@ test("revision validation accepts branch/tag/SHA and rejects traversal", () => {
 test("default and explicit references resolve to immutable commit/tree IDs", async () => {
   setup();
   const first = await fetchRepoTree("owner", "repo");
+  assert.equal(calls.length, 2);
   assert.equal(first.commitSha, a);
   assert.equal(first.treeSha, treeA);
   assert.ok(calls.some(c => c.url.pathname.endsWith("/git/trees/" + treeA)));
