@@ -7,4 +7,7 @@ const token = process.env.UPSTASH_REDIS_REST_TOKEN || ''
 export const redis = (url && token) ? new Redis({
   url,
   token,
+  // Bound background work and avoid replaying a possibly committed increment.
+  retry: { retries: 0 },
+  signal: () => AbortSignal.timeout(6_000),
 }) : null;

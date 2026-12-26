@@ -6,8 +6,9 @@ export const ratelimit = redis
   ? new Ratelimit({
       redis: redis,
       limiter: Ratelimit.slidingWindow(20, "1 m"), // 20 requests per minute
-    analytics: false,
-    timeout: 600,
+      analytics: false,
+      // The caller owns the deadline so a late result can restore service.
+      timeout: 0,
       ephemeralCache: new Map(), // Optional: local cache to prevent a redis call for every single request
     })
   : null;
@@ -50,24 +51,57 @@ function localLimit(identifier: string, paid: boolean) {
   return { success, headers: new Headers(success ? {} : { "Retry-After": "60" }) };
 }
 
-// Redis failure falls back to bounded, per-instance limits, never unlimited access.
-// This is a degraded mode, not a global distributed cost cap.
-export async function checkRateLimit(identifier: string, { paid = false } = {}) {
-  if (!ratelimit || Date.now() < redisRetryAt) return localLimit(identifier, paid);
+// Let an idle connection warm up without holding every repository request open.
+// A late response updates health only. Never replay a rate-limit increment.
+let lastHealthyAt = 0;
+let latestAttempt = 0;
+const COOLDOWN_MS = 15_000;
 
+function failureKind(error: unknown) {
+  if (!(error instanceof Error)) return "unavailable";
+  if (/NOPERM|WRONGPASS|NOAUTH|unauthorized|forbidden/i.test(error.message)) return "credentials-or-permissions";
+  if (/timeout|deadline/i.test(error.name + error.message)) return "timeout";
+  return "connection-or-service";
+}
+
+export async function checkRateLimit(identifier: string, { paid = false } = {}) {
+  const started = Date.now();
+  if (!ratelimit || started < redisRetryAt) return localLimit(identifier, paid);
+
+  const cold = !lastHealthyAt || started - lastHealthyAt > 30_000;
+  const budget = paid ? 5_000 : cold ? 1_200 : 600;
+  const attempt = ++latestAttempt;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const { success, limit, reset, remaining, reason } = await ratelimit.limit(identifier);
-    if (reason === "timeout") throw new Error("Rate limit deadline");
-    
+    const pending = ratelimit.limit(identifier).then(result => {
+      if (result.reason === "timeout") throw new Error("Rate limit deadline");
+      if (attempt === latestAttempt) {
+        lastHealthyAt = Date.now();
+        redisRetryAt = 0;
+      }
+      return result;
+    });
+    const { success, limit, reset, remaining } = await Promise.race([
+      pending,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Rate limit deadline")), budget);
+      }),
+    ]);
     const headers = new Headers();
     headers.set("X-RateLimit-Limit", limit.toString());
     headers.set("X-RateLimit-Remaining", remaining.toString());
     headers.set("X-RateLimit-Reset", reset.toString());
-
     return { success, headers };
-  } catch {
-    redisRetryAt = Date.now() + 15_000;
-    console.warn("Distributed rate limiter unavailable; using bounded local limits.");
+  } catch (error) {
+    if (attempt === latestAttempt) {
+      redisRetryAt = Date.now() + COOLDOWN_MS;
+      lastHealthyAt = 0;
+      console.warn("Distributed rate limiter unavailable; using bounded local limits.", {
+        cause: failureKind(error), elapsedMs: Date.now() - started, budgetMs: budget,
+      });
+    }
     return localLimit(identifier, paid);
+  } finally {
+    clearTimeout(timer);
   }
 }

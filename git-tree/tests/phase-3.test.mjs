@@ -267,3 +267,47 @@ test("oversized AI payloads are rejected before repository or provider work", as
   assert.equal(state.prompts.length, 0);
   assert.equal(model.doStreamCalls.length, 0);
 });
+
+test("late Redis response restores distributed enforcement without replaying the request", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let finish, calls = 0;
+  const reply = { success: false, limit: 20, remaining: 0, reset: Date.now() + 1000 };
+  class Ratelimit {
+    static slidingWindow() { return null; }
+    async limit() {
+      calls++;
+      if (calls === 1) return new Promise(resolve => { finish = resolve; });
+      return reply;
+    }
+  }
+  const { checkRateLimit } = load("lib/rate-limit.ts", { "@upstash/ratelimit": { Ratelimit }, "./redis": { redis: {} } });
+  const first = checkRateLimit("alice");
+  t.mock.timers.tick(1201);
+  assert.equal((await first).success, true);
+  await checkRateLimit("bob");
+  assert.equal(calls, 1);
+  finish(reply);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await checkRateLimit("alice")).success, false);
+  assert.equal(calls, 2);
+});
+
+test("cold Redis and paid checks tolerate slow responses and honor denials", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let delay = 950;
+  class Ratelimit {
+    static slidingWindow() { return null; }
+    async limit() {
+      await new Promise(resolve => setTimeout(resolve, delay));
+      return { success: false, limit: 20, remaining: 0, reset: Date.now() + 1000 };
+    }
+  }
+  const { checkRateLimit } = load("lib/rate-limit.ts", { "@upstash/ratelimit": { Ratelimit }, "./redis": { redis: {} } });
+  const cold = checkRateLimit("alice");
+  t.mock.timers.tick(delay);
+  assert.equal((await cold).success, false);
+  delay = 4500;
+  const paid = checkRateLimit("alice", { paid: true });
+  t.mock.timers.tick(delay);
+  assert.equal((await paid).success, false);
+});
