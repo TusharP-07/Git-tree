@@ -19,6 +19,7 @@ const MAX_CHAT_OUTPUT_TOKENS = 350;
 const MAX_CHAT_STEPS = 3;
 
 export async function POST(req: NextRequest) {
+  const deadline = AbortSignal.timeout(24_000);
   try {
     const contentLength = Number(req.headers.get("content-length"));
     if (Number.isFinite(contentLength) && contentLength > MAX_CHAT_REQUEST_BYTES) {
@@ -75,6 +76,9 @@ export async function POST(req: NextRequest) {
       messages: modelMessages,
       maxOutputTokens: MAX_CHAT_OUTPUT_TOKENS,
       stopWhen: stepCountIs(MAX_CHAT_STEPS),
+      // Keep the same three-step budget, but reserve the last step for a user-facing response.
+      prepareStep: ({ stepNumber }) => stepNumber >= MAX_CHAT_STEPS - 1 ? { toolChoice: "none" } : undefined,
+      abortSignal: AbortSignal.any([req.signal, deadline]),
       providerOptions: {
         openai: {
           reasoningEffort: "none",
@@ -83,10 +87,10 @@ export async function POST(req: NextRequest) {
       },
       system: `You are an AI coding assistant helping a developer understand the ${owner}/${repo} repository at commit ${revision.commitSha}.
 You can use tools to explore the file tree and read file contents to answer their questions.
-Always give concise, accurate answers. Do not guess what's inside a file without reading it if you are asked a specific question.` + (context ? "\n" + contextInstructions : ""),
+Always finish with a concise, user-facing answer based on the evidence obtained. If exploration is limited or a tool fails, explain what could and could not be checked. Do not guess what's inside a file without reading it if you are asked a specific question.` + (context ? "\n" + contextInstructions : ""),
       tools,
       async onFinish({ text }) {
-        if (context || !supabase || !session?.user || historyUserId === "anonymous") return;
+        if (!text.trim() || context || !supabase || !session?.user || historyUserId === "anonymous") return;
         
         try {
           // Append the AI's final response to the conversation history
@@ -113,6 +117,7 @@ Always give concise, accurate answers. Do not guess what's inside a file without
         ? { context: { sources: context.sources, status: context.status } } : undefined,
       onError(error) {
         console.error("Chat generation failed:", error instanceof Error ? error.name : "Unknown error");
+        if (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError")) return "The chat timed out. Please retry your question.";
         const failure = error as { statusCode?: number; data?: { error?: { code?: string } } } | null;
         return providerErrorMessage(failure?.statusCode, failure?.data?.error?.code);
       },

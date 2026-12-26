@@ -55,7 +55,7 @@ export default function SidePanel({ filePath, owner, repo, revision, contextGene
   type Message = UIMessage<{ context?: Evidence }>;
   const ordinary = useChat<Message>({ id: chatId });
   const contextual = useChat<Message>({ id: chatId + "/context/" + contextGeneration });
-  const { messages, sendMessage, status, error: chatError } = useContext ? contextual : ordinary;
+  const { messages, sendMessage, regenerate, status, error: chatError } = useContext ? contextual : ordinary;
   
   const chatLoading = status === "streaming" || status === "submitted";
 
@@ -70,10 +70,16 @@ export default function SidePanel({ filePath, owner, repo, revision, contextGene
 
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!input.trim()) return;
+    if (chatLoading || !input.trim()) return;
     void sendMessage({ text: input.trim() }, { body: { owner, repo, ref: revision, useContext } });
     setInput("");
   };
+
+  const retryChat = () => {
+    if (!chatLoading) void regenerate({ body: { owner, repo, ref: revision, useContext } });
+  };
+  const lastMessage = messages.at(-1);
+  const incomplete = !chatLoading && lastMessage && (lastMessage.role === "user" || (lastMessage.role === "assistant" && !lastMessage.parts.some(part => part.type === "text" && part.text.trim())));
 
   const chatScrollRef = useRef<HTMLDivElement>(null);
 
@@ -225,9 +231,9 @@ export default function SidePanel({ filePath, owner, repo, revision, contextGene
                   </div>
                   <div className={`flex min-w-0 flex-col text-sm ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
                     <div className={`rounded-2xl px-4 py-2 leading-relaxed shadow-sm ${m.role === 'user' ? 'bg-indigo-600 text-white shadow-indigo-500/15' : 'bg-slate-100 text-slate-800 dark:bg-white/5 dark:text-slate-200'}`}>
-                      {m.parts.filter((part) => part.type === "text").map((part) => part.text).join("") || (
+                      {m.parts.filter((part) => part.type === "text").map((part) => part.text).join("").trim() || (
                         <span className="italic opacity-60">
-                          {m.parts.some(isToolUIPart) ? "Exploring repository..." : "Thinking..."}
+                          {chatLoading && m.id === lastMessage?.id ? (m.parts.some(isToolUIPart) ? "Exploring repository..." : "Thinking...") : "No answer was generated."}
                         </span>
                       )}
                     </div>
@@ -236,6 +242,7 @@ export default function SidePanel({ filePath, owner, repo, revision, contextGene
                 </div>
               ))
             )}
+            {!chatLoading && (incomplete || chatError) && messages.length > 0 && <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-100"><p>The assistant could not finish this response.</p><button type="button" onClick={retryChat} className="mt-2 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500">Retry last question</button></div>}
             {chatLoading && (
               <div className="flex gap-3">
                 <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300">

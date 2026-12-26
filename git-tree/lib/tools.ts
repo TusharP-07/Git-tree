@@ -1,73 +1,69 @@
 import { tool } from "ai";
 import { z } from "zod";
 import { fetchRepoTree, fetchFileContent } from "./github";
+import type { GitTreeItem } from "@/types";
 
 const MAX_CHAT_FILE_CHARS = 6_000;
 const MAX_CHAT_TREE_ENTRIES = 200;
+const MAX_DISTINCT_FILE_READS = 6;
+const MAX_DISTINCT_LISTS = 6;
+
+function listChildren(tree: GitTreeItem[], path: string) {
+  const normalizedPath = path.endsWith("/") ? path.slice(0, -1) : path;
+  const prefix = normalizedPath ? `${normalizedPath}/` : "";
+  const children = new Set<string>();
+  for (const item of tree) {
+    if (!item.path.startsWith(prefix)) continue;
+    const remaining = item.path.slice(prefix.length);
+    const nextSlashIndex = remaining.indexOf("/");
+    children.add(nextSlashIndex === -1 ? item.path : prefix + remaining.slice(0, nextSlashIndex) + "/");
+  }
+  const result = [...children].sort();
+  if (result.length > MAX_CHAT_TREE_ENTRIES) return [...result.slice(0, MAX_CHAT_TREE_ENTRIES), `(Showing the first ${MAX_CHAT_TREE_ENTRIES} entries of ${result.length}.)`];
+  return result.length ? result : ["(Empty directory or path not found)"];
+}
 
 export async function executeListFiles(owner: string, repo: string, path: string, accessToken?: string, ref?: string) {
-  try {
-    const { tree } = await fetchRepoTree(owner, repo, accessToken, ref);
-    
-    // Normalize path to not have trailing slashes, except empty string
-    const normalizedPath = path.endsWith("/") ? path.slice(0, -1) : path;
-    const prefix = normalizedPath ? `${normalizedPath}/` : "";
-    
-    // Find all files/folders that are direct children of this path
-    const children = new Set<string>();
-    
-    for (const item of tree) {
-      if (item.path.startsWith(prefix)) {
-        const remaining = item.path.slice(prefix.length);
-        const nextSlashIndex = remaining.indexOf("/");
-        
-        if (nextSlashIndex === -1) {
-          // Direct child
-          children.add(item.path);
-        } else {
-          // It's a directory, add the directory name
-          const dirName = prefix + remaining.slice(0, nextSlashIndex);
-          children.add(dirName + "/");
-        }
-      }
-    }
-    
-    const result = Array.from(children).sort();
-    if (result.length > MAX_CHAT_TREE_ENTRIES) {
-      return [
-        ...result.slice(0, MAX_CHAT_TREE_ENTRIES),
-        `(Showing the first ${MAX_CHAT_TREE_ENTRIES} entries of ${result.length}.)`,
-      ];
-    }
-    return result.length > 0 ? result : ["(Empty directory or path not found)"];
-  } catch (err) {
-    return [(err as Error).message];
-  }
+  try { return listChildren((await fetchRepoTree(owner, repo, accessToken, ref)).tree, path); }
+  catch (err) { return [(err as Error).message]; }
 }
 
 export function getChatTools(owner: string, repo: string, accessToken?: string, ref?: string) {
+  // These promises belong to one chat request only, never to another user or revision.
+  let tree: ReturnType<typeof fetchRepoTree> | undefined;
+  const listings = new Map<string, Promise<string[]>>();
+  const contents = new Map<string, Promise<string>>();
   return {
     listFiles: tool({
-      description: "List the files and directories inside a specific path of the repository. Use this to explore the repository structure before reading specific files.",
-      inputSchema: z.object({
-        path: z.string().describe("The directory path to list files for. Use an empty string '' for the root directory of the repository."),
-      }),
-      execute: async ({ path }: { path: string }) => await executeListFiles(owner, repo, path, accessToken, ref),
+      description: "List direct files and folders. Use the root first, then the most relevant directory. Avoid repeated listings.",
+      inputSchema: z.object({ path: z.string().max(500).describe("Directory path; '' means root.") }),
+      execute: async ({ path }) => {
+        const key = path.replace(/\/$/, "");
+        const existing = listings.get(key);
+        if (existing) return existing;
+        if (listings.size >= MAX_DISTINCT_LISTS) return ["Directory exploration limit reached. Answer using the available evidence."];
+        tree ??= fetchRepoTree(owner, repo, accessToken, ref);
+        const pending = tree.then(snapshot => {
+          const children = listChildren(snapshot.tree, key);
+          if (key) return children;
+          // Include a few overview paths even in nested projects, so the next step can read useful files directly.
+          const hints = snapshot.tree.filter(item => item.type === "blob" && /(?:^|\/)(?:readme(?:\.[^/]+)?|package\.json|requirements\.txt|pyproject\.toml)$/i.test(item.path) && !/(?:^|\/)(?:node_modules|vendor|\.git)(?:\/|$)/.test(item.path)).sort((a, b) => a.path.split("/").length - b.path.split("/").length || a.path.localeCompare(b.path)).slice(0, 12).map(item => item.path);
+          return hints.length ? [...children, "Overview files available (read the exact paths):", ...hints] : children;
+        }).catch((err: Error) => [err.message]);
+        listings.set(key, pending);
+        return pending;
+      },
     }),
     getFileContent: tool({
-      description: "Get the raw text content of a specific file in the repository. Use this to read the code or documentation inside a file.",
-      inputSchema: z.object({
-        path: z.string().describe("The exact file path to fetch the content for (e.g., 'src/index.ts')."),
-      }),
-      execute: async ({ path }: { path: string }) => {
-        try {
-          const content = await fetchFileContent(owner, repo, path, accessToken, ref);
-          return content.length > MAX_CHAT_FILE_CHARS
-            ? `${content.slice(0, MAX_CHAT_FILE_CHARS)}\n\n[File truncated for chat.]`
-            : content;
-        } catch (err) {
-          return `Error fetching file: ${(err as Error).message}`;
-        }
+      description: "Read a relevant file such as README, package.json, or source code. Prefer the most informative files; avoid repeated reads.",
+      inputSchema: z.object({ path: z.string().min(1).max(500).describe("Exact repository file path.") }),
+      execute: async ({ path }) => {
+        const existing = contents.get(path);
+        if (existing) return existing;
+        if (contents.size >= MAX_DISTINCT_FILE_READS) return "File read limit reached. Answer using the available evidence.";
+        const pending = fetchFileContent(owner, repo, path, accessToken, ref).then(content => content.length > MAX_CHAT_FILE_CHARS ? `${content.slice(0, MAX_CHAT_FILE_CHARS)}\n\n[File truncated for chat.]` : content).catch((err: Error) => `Error fetching file: ${err.message}`);
+        contents.set(path, pending);
+        return pending;
       },
     }),
   };

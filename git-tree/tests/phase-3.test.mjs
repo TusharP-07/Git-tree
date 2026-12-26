@@ -87,7 +87,7 @@ test("retrieval bounds long lines, deduplicates and favors exact IDs", () => {
   assert.equal(hits[0].line, 16);
 });
 
-function setup(t) {
+function setup(t, streamMode = "text") {
   const key = process.env.OPENAI_API_KEY;
   const preferred = process.env.GIT_TREE_OPENAI_API_KEY;
   process.env.OPENAI_API_KEY = "test";
@@ -114,21 +114,29 @@ function setup(t) {
     return { select() { return this; }, match(scope) { state.scopes.push(scope); return this; },
       maybeSingle: async () => ({ data: { documents: state.documents, version: "v1" } }) };
   }};
-  const model = new MockLanguageModelV4({ doStream: async () => ({
-    stream: convertArrayToReadableStream([
+  let modelSteps = 0;
+  const model = new MockLanguageModelV4({ doStream: async options => {
+    modelSteps++;
+    const finishing = options.toolChoice?.type === "none";
+    if (streamMode === "tools" && !finishing) return { stream: convertArrayToReadableStream([
+      { type: "tool-call", toolCallId: "call-" + modelSteps, toolName: "listFiles", input: JSON.stringify({ path: "" }) },
+      { type: "finish", finishReason: { unified: "tool-calls", raw: "tool-calls" }, usage: { inputTokens: {total: 10}, outputTokens: {total: 5} } },
+    ]) };
+    if (streamMode === "empty") return { stream: convertArrayToReadableStream([{ type: "finish", finishReason: { unified: "stop", raw: "stop" }, usage: { inputTokens: {total: 10}, outputTokens: {total: 0} } }]) };
+    return { stream: convertArrayToReadableStream([
       { type: "text-start", id: "1" },
       { type: "text-delta", id: "1", delta: "Refund approval [S1]" },
       { type: "text-end", id: "1" },
       { type: "finish", finishReason: { unified: "stop", raw: "stop" }, usage: { inputTokens: {total: 10}, outputTokens: {total: 5} } },
-    ]),
-  }) });
+    ]) };
+  } });
   const mocks = {
     "next/server": { NextResponse: Response },
     "@/lib/auth": { auth: async () => state.user ? { user: { id: state.user }, accessToken: "github" } : null },
     "@/lib/validation": load("lib/validation.ts"),
     "@/lib/aiContext": contextFor(db),
     "@/lib/supabase": { supabase: db },
-    "@/lib/tools": { getChatTools: () => ({}) },
+    "@/lib/tools": { getChatTools: () => streamMode === "tools" ? { listFiles: ai.tool({ inputSchema: ai.jsonSchema({ type: "object", properties: { path: { type: "string" } }, required: ["path"] }), execute: async () => ["README.md"] }) } : {} },
     "@/lib/request-identity": { getRateLimitIdentifier: () => "test", getPersistentUserIdentifier: () => state.user },
     "@/lib/rate-limit": { checkRateLimit: async () => ({ success: true }) },
     "@/lib/github": { resolveRepoRevision: async () => ({ commitSha: "abc" }), fetchFileContent: async () => {
@@ -212,4 +220,38 @@ test("real AI SDK stream returns source metadata and isolates contextual chat fr
   assert.equal(state.lookups, 1);
   assert.doesNotMatch(JSON.stringify(model.doStreamCalls[1].prompt), /BR-42/);
   assert.equal(state.history.length, 1);
+});
+
+test("chat reserves the final model step for a text answer after two explorations", async t => {
+  const { state, model, chat } = setup(t, "tools");
+  const stream = await (await chat(false)).text();
+  assert.equal(model.doStreamCalls.length, 3);
+  assert.equal(model.doStreamCalls[2].toolChoice.type, "none");
+  assert.match(stream, /Refund approval/);
+  assert.equal(state.history.length, 1);
+});
+
+test("chat does not save empty responses to conversation history", async t => {
+  const { state, chat } = setup(t, "empty");
+  const stream = await (await chat(false)).text();
+  assert.doesNotMatch(stream, /text-delta/);
+  assert.equal(state.history.length, 0);
+});
+
+test("chat tools reuse the pinned tree and content, even across concurrent calls, and bound reads", async () => {
+  let treeReads = 0, fileReads = 0;
+  const zod = await import("zod");
+  const { getChatTools } = load("lib/tools.ts", { ai, zod, "./github": {
+    fetchRepoTree: async () => { treeReads++; return { tree: [{path: "src/main.ts", type: "blob"}, {path: "README.md", type: "blob"}] }; },
+    fetchFileContent: async () => { fileReads++; return "code"; },
+  } });
+  const tools = getChatTools("org", "repo", "token", "commit");
+  await Promise.all([tools.listFiles.execute({path:""}), tools.listFiles.execute({path:"src"}), tools.listFiles.execute({path:""})]);
+  assert.equal(treeReads, 1);
+  await Promise.all([tools.getFileContent.execute({path:"README.md"}), tools.getFileContent.execute({path:"README.md"})]);
+  assert.equal(fileReads, 1);
+  for (let i = 0; i < 7; i++) await tools.getFileContent.execute({path:`file${i}.ts`});
+  assert.equal(fileReads, 6);
+  await getChatTools("org", "repo", "other-token", "commit").listFiles.execute({path:""});
+  assert.equal(treeReads, 2);
 });
