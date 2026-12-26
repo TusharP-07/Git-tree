@@ -53,3 +53,15 @@ test("secondary analysis must be pinned to the already resolved commit", () => {
   assert.throws(() => assertPinned("a", { commitSha: "b" }), /different commit/);
   assert.deepEqual(assertPinned("a", { commitSha: "a" }), { commitSha: "a" });
 });
+
+test("folder graph aligns revisions, removes shared wrappers and preserves totals when grouping", () => {
+  const { folderOverview } = api;
+  const result = compareTrees(tree([file("project/src/a.ts", "1"), file("project/docs/old.md", "2"), file("project/README.md", "3")]), tree([file("project/src/a.ts", "2"), file("project/src/b.ts", "4"), file("project/README.md", "3")]));
+  const overview = folderOverview(result.rows, 1);
+  assert.equal(overview.root, "project");
+  assert.deepEqual(overview.groups[0], { key: "folder:src", name: "src/", left: 1, right: 2, added: 1, removed: 0, modified: 1, uncertain: 0 });
+  assert.equal(overview.groups.reduce((sum, group) => sum + group.left, 0), 3);
+  assert.equal(overview.groups.reduce((sum, group) => sum + group.right, 0), 3);
+  assert.equal(overview.groups[1].removed, 1);
+  assert.deepEqual(folderOverview([]), { root: "Repository", groups: [] });
+});

@@ -55,3 +55,29 @@ export function assertPinned<T extends { commitSha: string }>(expected: string, 
   if (expected !== stage.commitSha) throw new Error("The analysis returned a different commit. Please compare again.");
   return stage;
 }
+
+/** Compact, aligned folder branches for a visual comparison. No additional requests. */
+export function folderOverview(rows: ComparisonRow<GitTreeItem>[], limit = 6) {
+  const paths = rows.map(row => row.key.split("/"));
+  const prefix: string[] = [];
+  while (paths.length && paths.every(parts => parts.length > prefix.length + 1 && parts[prefix.length] === paths[0][prefix.length])) prefix.push(paths[0][prefix.length]);
+  type Group = { key: string; name: string; left: number; right: number; added: number; removed: number; modified: number; uncertain: number };
+  const groups = new Map<string, Group>();
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i], parts = paths[i].slice(prefix.length);
+    const key = parts.length > 1 ? `folder:${parts[0]}` : "root";
+    const group = groups.get(key) ?? { key, name: parts.length > 1 ? parts[0] + "/" : "Root files", left: 0, right: 0, added: 0, removed: 0, modified: 0, uncertain: 0 };
+    if (row.left) group.left++;
+    if (row.right) group.right++;
+    if (row.status !== "unchanged") group[row.status]++;
+    groups.set(key, group);
+  }
+  const sorted = [...groups.values()].sort((a, b) => (b.added + b.removed + b.modified + b.uncertain) - (a.added + a.removed + a.modified + a.uncertain) || b.left + b.right - a.left - a.right || a.name.localeCompare(b.name));
+  const visible = sorted.slice(0, limit);
+  if (sorted.length > limit) {
+    const other: Group = { key: "other", name: `Other (${sorted.length - limit} groups)`, left: 0, right: 0, added: 0, removed: 0, modified: 0, uncertain: 0 };
+    for (const group of sorted.slice(limit)) for (const field of ["left", "right", "added", "removed", "modified", "uncertain"] as const) other[field] += group[field];
+    visible.push(other);
+  }
+  return { root: prefix.join("/") || "Repository", groups: visible };
+}
