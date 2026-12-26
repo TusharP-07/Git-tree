@@ -15,6 +15,7 @@ import FileNode from "./FileNode";
 import type { FileNodeData } from "@/types";
 import { layoutGraph, layoutTree } from "@/lib/layoutGraph";
 import { dependencyFeatureLabels, type DependencyFeature } from "@/lib/dependencyFeatures";
+import type { BusinessFocus } from "./BusinessLens";
 
 interface GraphCanvasProps {
   nodes: Node<FileNodeData>[];
@@ -23,11 +24,12 @@ interface GraphCanvasProps {
   onNodeClick: (path: string) => void;
   activeFeature?: DependencyFeature | "all";
   onFeatureChange?: (feature: DependencyFeature | "all") => void;
+  businessFocus?: BusinessFocus | null;
 }
 
 const nodeTypes = { fileNode: FileNode };
 
-export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, activeFeature = "all", onFeatureChange }: GraphCanvasProps) {
+export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, activeFeature = "all", onFeatureChange, businessFocus }: GraphCanvasProps) {
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
   const [hiddenExtensions, setHiddenExtensions] = useState<Set<string>>(new Set());
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
@@ -40,7 +42,7 @@ export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, acti
   );
 
   const filteredNodes = useMemo(() => {
-    if (!isTreeView) return activeFeature === "all" ? nodes : nodes.filter((node) => node.data.feature === activeFeature);
+    if (!isTreeView) return businessFocus ? nodes.filter(node => businessFocus.visible.has(node.id)) : activeFeature === "all" ? nodes : nodes.filter((node) => node.data.feature === activeFeature);
     if (hiddenExtensions.size === 0) return nodes;
 
     const visibleFileIds = nodes
@@ -61,7 +63,7 @@ export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, acti
           ? !hiddenExtensions.has(node.data.extension || "[no extension]")
           : visibleFolderIds.has(node.id)
     );
-  }, [activeFeature, hiddenExtensions, isTreeView, nodes]);
+  }, [activeFeature, businessFocus, hiddenExtensions, isTreeView, nodes]);
 
   const folderIds = useMemo(
     () => nodes.filter((node) => node.data.fileType === "tree").map((node) => node.id),
@@ -90,15 +92,22 @@ export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, acti
       data: {
         ...node.data,
         expanded: isTreeView && expandedFolders.has(node.id),
+        ...(businessFocus?.direct.has(node.id) ? { businessMatch: true } : {}),
       },
     })),
-    [expandedFolders, isTreeView, laidOutGraph.nodes]
+    [expandedFolders, isTreeView, laidOutGraph.nodes, businessFocus]
   );
 
   // React Flow owns live positions. Replace them only when the layout changes.
   useEffect(() => {
     flowRef.current?.setNodes(displayedNodes);
   }, [displayedNodes]);
+
+  useEffect(() => {
+    if (!businessFocus) return;
+    const frame = requestAnimationFrame(() => flowRef.current?.fitView({ padding: 0.3, duration: 200 }));
+    return () => cancelAnimationFrame(frame);
+  }, [businessFocus]);
 
   const displayedEdges = useMemo(
     () => laidOutGraph.edges.map((edge) => ({
@@ -204,7 +213,8 @@ export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, acti
             </div>
           </details>
         )}
-        {!isTreeView && featureOptions.length > 0 && onFeatureChange && (
+        {!isTreeView && businessFocus && <p className="mt-2 border-t border-slate-200 pt-2 text-[11px] font-medium text-emerald-700 dark:border-white/10 dark:text-emerald-300">Green outline: candidate file · other files: direct import neighbors</p>}
+        {!isTreeView && !businessFocus && featureOptions.length > 0 && onFeatureChange && (
           <div className="mt-2 flex max-w-full gap-1 overflow-x-auto border-t border-slate-200 pt-2 dark:border-white/10">
             <button type="button" aria-pressed={activeFeature === "all"} onClick={() => onFeatureChange("all")} className={`shrink-0 rounded-md px-2 py-1 text-[10px] font-semibold ${activeFeature === "all" ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-white/10 dark:text-slate-200"}`}>All files</button>
             {featureOptions.map((feature) => (
@@ -223,7 +233,7 @@ export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, acti
       {!isTreeView && displayedEdges.length === 0 && (
         <p role="status" className="pointer-events-none absolute bottom-4 left-4 z-10 max-w-[calc(100%-2rem)] rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-700 dark:bg-slate-900 dark:text-slate-300">
           {filteredNodes.length === 0
-            ? "No supported source files were found in this view."
+            ? businessFocus ? "No candidate files for this requirement in the analyzed graph." : "No supported source files were found in this view."
             : "No imports were detected between the files in this view."}
         </p>
       )}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import type { Edge, Node } from "reactflow";
@@ -12,6 +12,8 @@ import SidePanel from "@/components/SidePanel";
 import RevisionPicker from "@/components/RevisionPicker";
 import SnapshotPanel from "@/components/SnapshotPanel";
 import ProjectContext from "@/components/ProjectContext";
+import BusinessLens, { type BusinessFocus } from "@/components/BusinessLens";
+import { ListChecks } from "lucide-react";
 import { buildTreeGraph } from "@/lib/buildTree";
 import type { DataFlow, FileNodeData, GitTreeItem } from "@/types";
 import type { DependencyFeature } from "@/lib/dependencyFeatures";
@@ -68,6 +70,9 @@ function RepositoryWorkspace({ owner, repo, initialRef, selectionLabel, onSelect
   const [contextGeneration, setContextGeneration] = useState(0);
   const [error, setError] = useState("");
   const [activeFeature, setActiveFeature] = useState<DependencyFeature | "all">("all");
+  const [businessOpen, setBusinessOpen] = useState(false);
+  const [businessFocus, setBusinessFocus] = useState<BusinessFocus | null>(null);
+  const dependencyPaths = useMemo(() => graphs.dependency?.nodes.map(node => node.id) ?? [], [graphs.dependency]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -143,9 +148,10 @@ function RepositoryWorkspace({ owner, repo, initialRef, selectionLabel, onSelect
         </div>
         <div className="flex flex-wrap items-center gap-2 sm:justify-end">
           <RevisionPicker owner={owner} repo={repo} label={selectionLabel} onSelect={onSelectRevision} />
-          <ModeToggle mode={mode} onChange={(nextMode) => { if (nextMode === mode) return; setError(""); setMode(nextMode); }} />
+          <ModeToggle mode={mode} onChange={(nextMode) => { if (nextMode === mode) return; setError(""); setMode(nextMode); if (nextMode === "tree") { setBusinessOpen(false); setBusinessFocus(null); } }} />
           <SnapshotPanel key={revision ?? "loading"} owner={owner} repo={repo} revision={revision} />
-          <ProjectContext owner={owner} repo={repo} onSaved={() => setContextGeneration(value => value + 1)} />
+          <ProjectContext owner={owner} repo={repo} onSaved={() => { setContextGeneration(value => value + 1); setBusinessFocus(null); }} />
+          <button type="button" disabled={!revision} aria-pressed={businessOpen} onClick={() => { setError(""); setMode("dependency"); setBusinessOpen(v => !v); setBusinessFocus(null); }} className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium disabled:opacity-50 ${businessOpen ? "border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300" : "border-slate-200 bg-white text-slate-700 dark:border-white/10 dark:bg-[#121a2e] dark:text-slate-200"}`}><ListChecks size={16} />Business view</button>
           <button 
             disabled={!revision}
             onClick={() => {
@@ -158,21 +164,27 @@ function RepositoryWorkspace({ owner, repo, initialRef, selectionLabel, onSelect
           </button>
         </div>
       </div>
-      <div className="relative flex-1 p-3 sm:p-5">
+      <div className="relative flex min-h-0 flex-1 flex-col p-3 sm:p-5">
         {!graph && !error && <LoadingSpinner text={mode === "tree" ? "Building file tree…" : "Mapping dependencies…"} />}
         {error && <p className="rounded-2xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-700 dark:border-rose-400/20 dark:bg-rose-500/10 dark:text-rose-200">{error}</p>}
         {graph?.notice && <p className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-300/20 dark:bg-amber-400/10 dark:text-amber-100">{graph.notice}</p>}
+        <div className="relative flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
+        {businessOpen && graphs.dependency && <BusinessLens key={contextGeneration} owner={owner} repo={repo} paths={dependencyPaths} edges={graphs.dependency.edges} onFocus={setBusinessFocus} onClose={() => { setBusinessOpen(false); setBusinessFocus(null); }} onFile={handleNodeClick} />}
+        <div className="relative min-h-0 min-w-0 flex-1">
         {(["tree", "dependency"] as const).map(view => {
           const loaded = graphs[view];
           if (!loaded) return null;
           // Keep each initialized viewport, selection and layout for this revision.
           return <div key={view} inert={view !== mode}
-            className={view === mode ? "relative h-full motion-safe:animate-in motion-safe:fade-in duration-200" : "invisible pointer-events-none absolute inset-3 opacity-0 sm:inset-5"}>
+            className={view === mode ? "relative h-full motion-safe:animate-in motion-safe:fade-in duration-200" : "invisible pointer-events-none absolute inset-0 opacity-0"}>
             <GraphCanvas nodes={loaded.nodes} edges={loaded.edges} mode={view}
               activeFeature={view === "dependency" ? activeFeature : "all"}
+              businessFocus={view === "dependency" ? businessFocus : null}
               onFeatureChange={setActiveFeature} onNodeClick={handleNodeClick} />
           </div>;
         })}
+        </div>
+        </div>
         
         <SidePanel 
           key={revision ?? "loading"}

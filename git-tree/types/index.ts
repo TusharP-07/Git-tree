@@ -14,6 +14,7 @@ export interface FileNodeData {
   childCount?: number;
   expanded?: boolean;
   feature?: import("@/lib/dependencyFeatures").DependencyFeature;
+  businessMatch?: boolean;
 }
 
 export interface SummaryResponse {

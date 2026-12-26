@@ -23,7 +23,7 @@ function FileNode({ data }: NodeProps<FileNodeData>) {
       className={`rounded-xl border px-3 py-2 text-xs shadow-md shadow-slate-900/5 transition-colors dark:shadow-black/20 ${
         isFolder ? "bg-amber-50/90 dark:bg-amber-400/10" : "bg-white dark:bg-[#18213a]"
       }`}
-      style={{ borderColor: isFolder ? "#D97706" : color, minWidth: 150 }}
+      style={{ borderColor: data.businessMatch ? "#10b981" : isFolder ? "#D97706" : color, minWidth: 150, ...(data.businessMatch ? { boxShadow: "0 0 0 2px #10b981" } : {}) }}
     >
       <Handle type="target" position={Position.Top} />
       <div className="flex items-center gap-2">
