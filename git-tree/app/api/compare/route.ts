@@ -4,13 +4,13 @@ import { auth } from "@/lib/auth";
 import { fetchComparePayload, fetchRepoTree } from "@/lib/github";
 import { analyzeSnapshot } from "@/lib/snapshot";
 import { analyzeDependencies } from "@/lib/analyzeDependencies";
-import { compareTrees, summarizeComparePayload } from "@/lib/compareRevisions";
+import { connectionSamples, compareTrees, summarizeComparePayload } from "@/lib/compareRevisions";
 import { isValidRepository } from "@/lib/validation";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getRateLimitIdentifier } from "@/lib/request-identity";
 
 const SHA = /^[a-f0-9]{40}$/i;
-const source = /\.(js|jsx|ts|tsx|py)$/i;
+
 const responseHeaders = { "Cache-Control": "private, no-store" };
 export const maxDuration = 60;
 
@@ -36,13 +36,10 @@ export async function GET(request: NextRequest) {
       const b = before === after ? a : await analyzeSnapshot(owner, repo, right, token);
       return NextResponse.json({ left: a, right: b }, { headers: responseHeaders });
     }
-    // Use identical source candidates across versions, prioritizing changed files. Guests get a small preview.
     const limit = token ? 60 : 12;
-    const paths = compareTrees(left, right).rows.filter(row => source.test(row.key))
-      .sort((a, b) => Number(a.status === "unchanged") - Number(b.status === "unchanged") || a.key.localeCompare(b.key)).slice(0, limit).map(row => row.key);
-    const options = { paths, limit, allTargets: true };
-    const a = await analyzeDependencies(owner, repo, left, token, options);
-    const b = before === after ? a : await analyzeDependencies(owner, repo, right, token, options);
+    const paths = connectionSamples(compareTrees(left, right).rows, limit);
+    const a = await analyzeDependencies(owner, repo, left, token, { paths: paths.left, limit, allTargets: true });
+    const b = before === after ? a : await analyzeDependencies(owner, repo, right, token, { paths: paths.right, limit, allTargets: true });
     return NextResponse.json({ left: a, right: b }, { headers: responseHeaders });
   } catch (error) {
     const limited = githubLimitResponse(error);

@@ -84,3 +84,14 @@ test("connection sample can confirm an edge change when the same source was chec
   assert.deepEqual(countChanges(compareDependencies(a, b)), { added: 1, removed: 1, modified: 0, unchanged: 0, uncertain: 0 });
   assert.equal(compareDependencies(a, { ...b, analyzedPaths: [] }).find(row => row.left).status, "uncertain");
 });
+
+test("one-sided additions cannot empty the other connection sample", () => {
+  const extras = Array.from({length: 20}, (_,i) => file("a"+i+".js","new"));
+  const before = tree([file("shared.ts","1"),file("z.py","1")]);
+  const after = tree([...extras,file("shared.ts","2"),file("z.py","1")]);
+  const pair = api.connectionSamples(compareTrees(before,after).rows,12);
+  assert.deepEqual(pair.left,["shared.ts","z.py"]);
+  assert.equal(pair.right[0],"shared.ts");
+  assert.equal(pair.right.length,12);
+  assert.deepEqual(api.connectionSamples(compareTrees(after,before).rows,12).right,pair.left);
+});

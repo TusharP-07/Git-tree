@@ -126,3 +126,13 @@ export function fileChangeExplanation(row: ComparisonRow<GitTreeItem>, evidence?
   const detail = `${evidence.additions} lines added, ${evidence.deletions} removed.`;
   return `${detail}${evidence.symbols.length ? ` Edits near ${evidence.symbols.join(", ")}.` : ""}${permissions}`;
 }
+
+// Select independently within each stage so a large addition cannot crowd out
+// the entire before sample. Prioritize shared edits for paired evidence.
+export function connectionSamples(rows: ComparisonRow<GitTreeItem>[], limit: number) {
+  const candidates = rows.filter(row => /\.(js|jsx|ts|tsx|py)$/i.test(row.key));
+  const rank = (status: ComparisonStatus) => status === "modified" ? 0 : status === "unchanged" ? 2 : 1;
+  candidates.sort((a,b) => rank(a.status) - rank(b.status) || a.key.localeCompare(b.key));
+  const select = (side: "left" | "right") => candidates.filter(row => row[side]).slice(0, limit).map(row => row.key);
+  return { left: select("left"), right: select("right") };
+}
