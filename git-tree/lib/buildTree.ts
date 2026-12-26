@@ -35,31 +35,28 @@ export function buildTreeGraph(
   const edges: Edge[] = [];
   const addedPaths = new Set<string>();
 
-  const filtered = items.filter((item) => {
-    if (isIgnored(item.path)) return false;
-    const depth = item.path.split("/").length;
-    return depth <= maxDepth;
-  });
-
-  // Sort so parent folders are processed before children
-  filtered.sort((a, b) => a.path.split("/").length - b.path.split("/").length);
-
+  // Bucket by depth instead of repeatedly splitting paths in an O(n log n) sort.
+  const buckets = new Map<number, { item: GitTreeItem; segments: string[] }[]>();
   const childCounts = new Map<string, number>();
-  filtered.forEach((item) => {
+  for (const item of items) {
+    if (isIgnored(item.path)) continue;
     const segments = item.path.split("/");
-    if (segments.length < 2) return;
-
-    const parentPath = segments.slice(0, -1).join("/");
-    childCounts.set(parentPath, (childCounts.get(parentPath) || 0) + 1);
-  });
-
+    const depth = segments.length;
+    if (depth > maxDepth) continue;
+    const bucket = buckets.get(depth) ?? [];
+    bucket.push({ item, segments });
+    buckets.set(depth, bucket);
+    if (depth > 1) {
+      const parent = segments.slice(0, -1).join("/");
+      childCounts.set(parent, (childCounts.get(parent) || 0) + 1);
+    }
+  }
   const levelCounts: Record<number, number> = {};
-
-  filtered.forEach((item) => {
+  const filtered = [...buckets.keys()].sort((a, b) => a - b).flatMap(depth => buckets.get(depth)!);
+  filtered.forEach(({ item, segments }) => {
     if (addedPaths.has(item.path)) return;
     addedPaths.add(item.path);
 
-    const segments = item.path.split("/");
     const depth = segments.length;
     const label = segments[segments.length - 1];
 

@@ -5,10 +5,12 @@ import { createPortal } from "react-dom";
 import { GitCompareArrows, ArrowLeftRight, X, Search } from "lucide-react";
 import { useSession } from "next-auth/react";
 import RevisionPicker from "./RevisionPicker";
-import ImpactView from "./ImpactView";
+import dynamic from "next/dynamic";
 import { ChangeOverview, FolderComparison, ConnectionExamples, TechnologyExamples, ChangeHighlights } from "./ComparisonVisuals";
 import { assertPinned, compareTrees, compareTechnology, compareDependencies, technologyPartial, dependencyPartial, countChanges, fileChangeExplanation, type ChangeEvidence, type ComparisonRow, type ComparisonStatus, type TreeStage, type DependencyStage } from "@/lib/compareRevisions";
 import type { SnapshotOverview } from "@/types/repository";
+
+const ImpactView = dynamic(() => import("./ImpactView"), { loading: () => <p role="status" className="p-4 text-sm">Opening impact analysis…</p> });
 
 type Choice = { ref?: string; label: string };
 type Pair<T> = { left: T; right: T };

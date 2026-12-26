@@ -42,6 +42,7 @@ export default function SidePanel({ filePath, owner, repo, revision, contextGene
   const [summary, setSummary] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [summaryAttempt, setSummaryAttempt] = useState(0);
   const [needsGitHubLogin, setNeedsGitHubLogin] = useState(false);
   const [tabOverride, setTabOverride] = useState<{ path: string | null; tab: "summary" | "chat" } | null>(null);
   const activeTab = tabOverride?.path === filePath ? tabOverride.tab : filePath ? "summary" : "chat";
@@ -55,7 +56,7 @@ export default function SidePanel({ filePath, owner, repo, revision, contextGene
   type Message = UIMessage<{ context?: Evidence }>;
   const ordinary = useChat<Message>({ id: chatId });
   const contextual = useChat<Message>({ id: chatId + "/context/" + contextGeneration });
-  const { messages, sendMessage, regenerate, status, error: chatError } = useContext ? contextual : ordinary;
+  const { messages, sendMessage, regenerate, setMessages, clearError, status, error: chatError } = useContext ? contextual : ordinary;
   
   const chatLoading = status === "streaming" || status === "submitted";
 
@@ -142,7 +143,7 @@ export default function SidePanel({ filePath, owner, repo, revision, contextGene
 
     void loadSummary();
     return () => controller.abort();
-  }, [filePath, owner, repo, activeTab, revision, isOpen, useContext, contextGeneration]);
+  }, [filePath, owner, repo, activeTab, revision, isOpen, useContext, contextGeneration, summaryAttempt]);
 
   if (!isOpen) return null;
 
@@ -193,6 +194,7 @@ export default function SidePanel({ filePath, owner, repo, revision, contextGene
           {error && (
             <div className="space-y-3">
               <p className="text-sm text-rose-600 dark:text-rose-300">{error}</p>
+              {!needsGitHubLogin && <button type="button" onClick={() => setSummaryAttempt(n => n + 1)} className="rounded-lg border border-current px-3 py-2 text-sm font-semibold">Retry summary</button>}
               {needsGitHubLogin && (
                 <button
                   type="button"
@@ -209,10 +211,11 @@ export default function SidePanel({ filePath, owner, repo, revision, contextGene
         </div>
       ) : (
         <div className="flex flex-1 flex-col overflow-hidden">
+          {messages.length > 0 && <div className="flex justify-end border-b border-slate-200 px-4 py-2 dark:border-white/10"><button type="button" disabled={chatLoading} onClick={() => { setMessages([]); clearError(); setInput(""); }} title="Start a fresh conversation in this view" className="text-xs font-semibold text-indigo-600 disabled:opacity-50 dark:text-indigo-300">New chat</button></div>}
           <div ref={chatScrollRef} className="flex-1 overflow-y-auto p-4 space-y-4">
             {chatError && (
               <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:bg-rose-500/10 dark:text-rose-200">
-                {chatError.message || "Chat could not complete. Please try again."}
+                {chatError.message.includes("Request body is too large") || chatError.message.includes("Invalid messages format") ? "This conversation may be too long. Start a new chat to continue." : chatError.message || "Chat could not complete. Please try again."}
               </p>
             )}
             {messages.length === 0 ? (

@@ -2,22 +2,26 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
+import dynamic from "next/dynamic";
 import { useSession } from "next-auth/react";
 import type { Edge, Node } from "reactflow";
 import GraphCanvas from "@/components/GraphCanvas";
 import LoadingSpinner from "@/components/LoadingSpinner";
 import ModeToggle from "@/components/ModeToggle";
 import Navbar from "@/components/Navbar";
-import SidePanel from "@/components/SidePanel";
 import RevisionPicker from "@/components/RevisionPicker";
 import SnapshotPanel from "@/components/SnapshotPanel";
 import ProjectContext from "@/components/ProjectContext";
-import BusinessLens, { type BusinessFocus } from "@/components/BusinessLens";
+import type { BusinessFocus } from "@/components/BusinessLens";
 import RevisionComparison from "@/components/RevisionComparison";
 import { ListChecks } from "lucide-react";
 import { buildTreeGraph } from "@/lib/buildTree";
 import type { DataFlow, FileNodeData, GitTreeItem } from "@/types";
 import type { DependencyFeature } from "@/lib/dependencyFeatures";
+import { fetchGraphStage } from "@/lib/graphRequests";
+
+const SidePanel = dynamic(() => import("@/components/SidePanel"), { loading: () => <div role="status" className="absolute right-5 top-5 z-30 rounded-xl bg-slate-900 p-4 text-sm text-white">Opening assistant…</div> });
+const BusinessLens = dynamic(() => import("@/components/BusinessLens"), { loading: () => <p role="status" className="p-3 text-sm">Opening business view…</p> });
 
 interface TreeResponse {
   tree: GitTreeItem[];
@@ -69,79 +73,80 @@ function RepositoryWorkspace({ owner, repo, initialRef, selectionLabel, onSelect
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [isPanelOpen, setIsPanelOpen] = useState(false);
   const [contextGeneration, setContextGeneration] = useState(0);
-  const [error, setError] = useState("");
+  const [errors, setErrors] = useState({ tree: "", dependency: "" });
+  const [treeAttempt, setTreeAttempt] = useState(0);
+  const [dependencyAttempt, setDependencyAttempt] = useState(0);
+  const [dependencyRequested, setDependencyRequested] = useState(false);
+  const [panelActivated, setPanelActivated] = useState(false);
   const [activeFeature, setActiveFeature] = useState<DependencyFeature | "all">("all");
   const [businessOpen, setBusinessOpen] = useState(false);
   const [businessFocus, setBusinessFocus] = useState<BusinessFocus | null>(null);
   const dependencyPaths = useMemo(() => graphs.dependency?.nodes.map(node => node.id) ?? [], [graphs.dependency]);
 
+  // Resolve the revision once. View changes do not abort or restart this request.
   useEffect(() => {
     const controller = new AbortController();
-
-    async function loadGraph() {
-      if (graphs[mode]) return;
-
-      try {
-        const query = new URLSearchParams({ owner, repo });
-        const ref = revision ?? initialRef;
-        if (ref) query.set("ref", ref);
-        const response = await fetch(mode === "tree" ? `/api/tree?${query}` : `/api/deps?${query}`, {
-          signal: controller.signal,
-        });
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || "Could not load this repository");
-        if (controller.signal.aborted) return;
-        setRevision(data.commitSha);
-
-        if (mode === "tree") {
-          const { tree, truncated } = data as TreeResponse;
-          const graph = buildTreeGraph(tree);
-          const treeNotice = truncated ? "GitHub returned a partial file tree because this repository is very large." : "";
-          setGraphs((current) => ({ ...current, tree: { ...graph, notice: treeNotice } }));
-          return;
-        }
-
-        const dependencyData = data as DependencyResponse;
-        const dependencyNodes: Node<FileNodeData>[] = dependencyData.nodes.map((path) => {
-          const label = path.split("/").pop() || path;
-          const extension = label.includes(".") ? label.split(".").pop()! : "";
-          return { id: path, type: "fileNode", position: { x: 0, y: 0 }, data: { label, fullPath: path, fileType: "blob", extension, feature: dependencyData.features[path] } };
-        });
-        const dependencyEdges: Edge[] = dependencyData.edges.map((edge) => ({
-          id: `${edge.source}->${edge.target}`,
-          source: edge.source,
-          target: edge.target,
-          data: { flow: edge.flow },
-          type: "smoothstep",
-          animated: true,
-        }));
-        // GraphCanvas already lays out visible nodes; avoid laying out twice.
-        const graph = { nodes: dependencyNodes, edges: dependencyEdges };
-        const dependencyNotice = dependencyData.treeTruncated || dependencyData.analyzedFiles < dependencyData.totalSourceFiles
-          ? `Analyzed ${dependencyData.analyzedFiles} of ${dependencyData.totalSourceFiles} source files. ${dependencyData.failedFiles ? `${dependencyData.failedFiles} could not be read. ` : ""}This view may be incomplete.`
-          : "";
-        setGraphs((current) => ({ ...current, dependency: { ...graph, notice: dependencyNotice } }));
-      } catch (loadError) {
-        if (controller.signal.aborted) return;
-        if (loadError instanceof DOMException && loadError.name === "AbortError") return;
-        setError(loadError instanceof Error ? loadError.message : "Could not load this repository");
-      }
-    }
-
-    void loadGraph();
+    void fetchGraphStage<TreeResponse>("tree", owner, repo, initialRef, controller.signal).then(data => {
+      if (controller.signal.aborted) return;
+      const graph = buildTreeGraph(data.tree);
+      const notice = data.truncated ? "GitHub returned a partial file tree because this repository is very large." : "";
+      setRevision(data.commitSha);
+      setGraphs(current => ({ ...current, tree: { ...graph, notice } }));
+    }).catch(error => {
+      if (!controller.signal.aborted) setErrors(current => ({ ...current, tree: error instanceof Error ? error.message : "Could not load this repository" }));
+    });
     return () => controller.abort();
-  }, [owner, repo, mode, graphs, revision, initialRef]);
+  }, [owner, repo, initialRef, treeAttempt]);
 
+  // Load dependencies on demand, always at the exact tree revision. Retain the
+  // in-flight request and its result when the user switches back to Tree View.
+  useEffect(() => {
+    if (!dependencyRequested || !revision) return;
+    const controller = new AbortController();
+    void fetchGraphStage<DependencyResponse>("deps", owner, repo, revision, controller.signal).then(data => {
+      if (controller.signal.aborted) return;
+      const nodes: Node<FileNodeData>[] = data.nodes.map(path => {
+        const label = path.split("/").pop() || path;
+        const extension = label.includes(".") ? label.split(".").pop()! : "";
+        return { id: path, type: "fileNode", position: { x: 0, y: 0 }, data: { label, fullPath: path, fileType: "blob", extension, feature: data.features[path] } };
+      });
+      const edges: Edge[] = data.edges.map(edge => ({
+        id: `${edge.source}->${edge.target}`, source: edge.source, target: edge.target,
+        data: { flow: edge.flow }, type: "smoothstep", animated: false,
+      }));
+      const notice = data.treeTruncated || data.analyzedFiles < data.totalSourceFiles
+        ? `Analyzed ${data.analyzedFiles} of ${data.totalSourceFiles} source files. ${data.failedFiles ? `${data.failedFiles} could not be read. ` : ""}This view may be incomplete.`
+        : "";
+      setGraphs(current => ({ ...current, dependency: { nodes, edges, notice } }));
+    }).catch(error => {
+      if (!controller.signal.aborted) setErrors(current => ({ ...current, dependency: error instanceof Error ? error.message : "Could not map dependencies" }));
+    });
+    return () => controller.abort();
+  }, [owner, repo, revision, dependencyRequested, dependencyAttempt]);
+
+  const error = errors.tree || errors[mode];
+  const retryGraph = () => {
+    const target = errors.tree ? "tree" : mode;
+    setErrors(current => ({ ...current, [target]: "" }));
+    if (target === "tree") setTreeAttempt(current => current + 1);
+    else setDependencyAttempt(current => current + 1);
+  };
+  const selectMode = (nextMode: "tree" | "dependency") => {
+    if (nextMode === "dependency") setDependencyRequested(true);
+    else { setBusinessOpen(false); setBusinessFocus(null); }
+    setMode(nextMode);
+  };
   const graph = graphs[mode];
   const handleNodeClick = useCallback((path: string) => {
     setSelectedFile(path);
+    setPanelActivated(true);
     setIsPanelOpen(true);
   }, []);
 
   return (
-    <div className="flex h-screen flex-col bg-slate-50 dark:bg-[#090b14]">
+    <div className="flex h-dvh flex-col bg-slate-50 dark:bg-[#090b14]">
       <Navbar />
-      <div className="flex flex-col gap-3 border-b border-slate-200/80 bg-white/60 px-4 py-4 backdrop-blur-xl sm:flex-row sm:items-center sm:justify-between sm:px-6 dark:border-white/10 dark:bg-[#0c1120]/70">
+      <div className="shrink-0 flex flex-col gap-3 border-b border-slate-200/80 bg-white/60 px-4 py-4 backdrop-blur-xl sm:flex-row sm:items-center sm:justify-between sm:px-6 dark:border-white/10 dark:bg-[#0c1120]/70">
         <div className="min-w-0">
           <p className="mb-1 text-xs font-semibold uppercase tracking-[0.18em] text-indigo-600 dark:text-indigo-300">Repository graph</p>
           <h2 className="truncate text-sm font-semibold text-slate-800 dark:text-slate-100">{owner}/{repo}</h2>
@@ -149,15 +154,16 @@ function RepositoryWorkspace({ owner, repo, initialRef, selectionLabel, onSelect
         </div>
         <div className="flex flex-wrap items-center gap-2 sm:justify-end">
           <RevisionPicker owner={owner} repo={repo} label={selectionLabel} onSelect={onSelectRevision} />
-          <ModeToggle mode={mode} onChange={(nextMode) => { if (nextMode === mode) return; setError(""); setMode(nextMode); if (nextMode === "tree") { setBusinessOpen(false); setBusinessFocus(null); } }} />
+          <ModeToggle mode={mode} onChange={selectMode} />
           <SnapshotPanel key={revision ?? "loading"} owner={owner} repo={repo} revision={revision} />
           <RevisionComparison owner={owner} repo={repo} revision={revision} />
           <ProjectContext owner={owner} repo={repo} onSaved={() => { setContextGeneration(value => value + 1); setBusinessFocus(null); }} />
-          <button type="button" disabled={!revision} aria-pressed={businessOpen} onClick={() => { setError(""); setMode("dependency"); setBusinessOpen(v => !v); setBusinessFocus(null); }} className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium disabled:opacity-50 ${businessOpen ? "border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300" : "border-slate-200 bg-white text-slate-700 dark:border-white/10 dark:bg-[#121a2e] dark:text-slate-200"}`}><ListChecks size={16} />Business view</button>
+          <button type="button" disabled={!revision} aria-pressed={businessOpen} onClick={() => { selectMode("dependency"); setBusinessOpen(v => !v); setBusinessFocus(null); }} className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium disabled:opacity-50 ${businessOpen ? "border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300" : "border-slate-200 bg-white text-slate-700 dark:border-white/10 dark:bg-[#121a2e] dark:text-slate-200"}`}><ListChecks size={16} />Business view</button>
           <button 
             disabled={!revision}
             onClick={() => {
               setSelectedFile(null);
+              setPanelActivated(true);
               setIsPanelOpen(true);
             }}
             className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow hover:bg-indigo-700 disabled:opacity-50 dark:bg-indigo-500 dark:hover:bg-indigo-600"
@@ -168,7 +174,7 @@ function RepositoryWorkspace({ owner, repo, initialRef, selectionLabel, onSelect
       </div>
       <div className="relative flex min-h-0 flex-1 flex-col p-3 sm:p-5">
         {!graph && !error && <LoadingSpinner text={mode === "tree" ? "Building file tree…" : "Mapping dependencies…"} />}
-        {error && <p className="rounded-2xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-700 dark:border-rose-400/20 dark:bg-rose-500/10 dark:text-rose-200">{error}</p>}
+        {error && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700 dark:border-rose-400/20 dark:bg-rose-500/10 dark:text-rose-200"><p>{error}</p><button type="button" onClick={retryGraph} className="rounded-lg border border-current px-3 py-1.5 font-semibold">Retry</button></div>}
         {graph?.notice && <p className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-300/20 dark:bg-amber-400/10 dark:text-amber-100">{graph.notice}</p>}
         <div className="relative flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
         {businessOpen && graphs.dependency && <BusinessLens key={contextGeneration} owner={owner} repo={repo} paths={dependencyPaths} edges={graphs.dependency.edges} onFocus={setBusinessFocus} onClose={() => { setBusinessOpen(false); setBusinessFocus(null); }} onFile={handleNodeClick} />}
@@ -188,7 +194,7 @@ function RepositoryWorkspace({ owner, repo, initialRef, selectionLabel, onSelect
         </div>
         </div>
         
-        <SidePanel 
+        {panelActivated && <SidePanel 
           key={revision ?? "loading"}
           revision={revision}
           filePath={selectedFile} 
@@ -200,7 +206,7 @@ function RepositoryWorkspace({ owner, repo, initialRef, selectionLabel, onSelect
             setSelectedFile(null);
             setIsPanelOpen(false);
           }}
-        />
+        />}
       </div>
     </div>
   );

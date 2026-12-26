@@ -224,3 +224,7 @@
     @apply font-sans;
   }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-node-in, .animate-edge-in .react-flow__edge-path, .graph-surface { animation: none !important; }
+}

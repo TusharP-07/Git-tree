@@ -7,7 +7,7 @@
     "build": "next build --webpack",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --test tests/phase-0.test.mjs tests/phase-1.test.mjs tests/phase-2.test.mjs tests/phase-3.test.mjs tests/phase-4.test.mjs tests/phase-5.test.mjs tests/phase-6.test.mjs",
+    "test": "node --test tests/phase-0.test.mjs tests/phase-1.test.mjs tests/phase-2.test.mjs tests/phase-3.test.mjs tests/phase-4.test.mjs tests/phase-5.test.mjs tests/phase-6.test.mjs tests/phase-7.test.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

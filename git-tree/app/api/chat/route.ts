@@ -10,6 +10,7 @@ import { getPersistentUserIdentifier, getRateLimitIdentifier } from "@/lib/reque
 import { isValidRepository, isValidRevision } from "@/lib/validation";
 import { resolveRepoRevision } from "@/lib/github";
 import { supabase } from "@/lib/supabase";
+import { readBoundedJson } from "@/lib/boundedJson";
 
 // Allow streaming responses up to 30 seconds
 export const maxDuration = 30;
@@ -21,12 +22,9 @@ const MAX_CHAT_STEPS = 3;
 export async function POST(req: NextRequest) {
   const deadline = AbortSignal.timeout(24_000);
   try {
-    const contentLength = Number(req.headers.get("content-length"));
-    if (Number.isFinite(contentLength) && contentLength > MAX_CHAT_REQUEST_BYTES) {
-      return NextResponse.json({ error: "Chat request is too large" }, { status: 413 });
-    }
-
-    const { messages, owner, repo, ref, useContext } = await req.json();
+    const payload = await readBoundedJson(req, MAX_CHAT_REQUEST_BYTES);
+    if (!payload.ok) return NextResponse.json({ error: payload.error }, { status: payload.status });
+    const { messages, owner, repo, ref, useContext } = payload.value;
 
     if (typeof owner !== "string" || typeof repo !== "string" || !isValidRepository(owner, repo) || (ref !== undefined && !isValidRevision(ref))) {
       return NextResponse.json({ error: "Invalid repository parameters" }, { status: 400 });

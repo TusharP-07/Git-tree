@@ -113,7 +113,7 @@ export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, acti
     () => laidOutGraph.edges.map((edge) => ({
       ...edge,
       animated: false,
-      className: "animate-edge-in",
+      className: laidOutGraph.edges.length <= 100 ? "animate-edge-in" : undefined,
       ...(isTreeView ? {} : {
         ariaLabel: `${edge.source} depends on ${edge.target}`,
         markerEnd: { type: MarkerType.ArrowClosed, color: "#94a3b8" },
@@ -227,6 +227,7 @@ export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, acti
           <button type="button" onClick={() => flowRef.current?.zoomOut({ duration: 200 })} aria-label="Zoom out" title="Zoom out" className="rounded-md bg-slate-100 p-1.5 text-slate-700 hover:bg-slate-200 dark:bg-white/10 dark:text-slate-200"><ZoomOut size={14} /></button>
           <button type="button" onClick={() => flowRef.current?.fitView({ padding: 0.25, duration: 300 })} aria-label="Fit graph to view" title="Fit graph to view" className="rounded-md bg-slate-100 p-1.5 text-slate-700 hover:bg-slate-200 dark:bg-white/10 dark:text-slate-200"><Maximize2 size={14} /></button>
           <button type="button" onClick={resetLayout} aria-label="Reset node layout" title="Reset node layout" className="rounded-md bg-slate-100 p-1.5 text-slate-700 hover:bg-slate-200 dark:bg-white/10 dark:text-slate-200"><RotateCcw size={14} /></button>
+          {displayedNodes.length > 500 && <span className="self-center text-[10px] text-slate-500" title="Minimap is disabled for large graphs to reduce rendering work">Large graph · minimap off</span>}
           <span className="ml-1 inline-flex items-center gap-1 text-[10px] text-slate-500 dark:text-slate-400"><Move size={12} /> Drag nodes to arrange them</span>
         </div>
       </div>
@@ -253,7 +254,7 @@ export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, acti
       <ReactFlow
         key={`${mode}:${filterKey}`}
         defaultNodes={displayedNodes}
-        onlyRenderVisibleElements={displayedNodes.length > 150}
+        onlyRenderVisibleElements={displayedNodes.length > 100}
         edges={displayedEdges}
         deleteKeyCode={null}
         nodeTypes={nodeTypes}
@@ -266,7 +267,7 @@ export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, acti
         minZoom={0.1}
       >
         <Background color="var(--graph-grid)" gap={20} size={1} />
-        <MiniMap maskColor="var(--graph-minimap-mask)" />
+        {displayedNodes.length <= 500 && <MiniMap maskColor="var(--graph-minimap-mask)" />}
       </ReactFlow>
     </div>
   );

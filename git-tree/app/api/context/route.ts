@@ -4,26 +4,10 @@ import { supabase } from "@/lib/supabase";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { isValidRepository } from "@/lib/validation";
 import { validateDocuments } from "@/lib/projectContext";
+import { readBoundedJson } from "@/lib/boundedJson";
 
 function reply(data: unknown, status = 200) {
   return Response.json(data, { status, headers: { "Cache-Control": "private, no-store" } });
-}
-
-async function readPayload(request: Request) {
-  const reader = request.body?.getReader();
-  if (!reader) throw new Error();
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  let bytes = 0, raw = "";
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    bytes += value.byteLength;
-    if (bytes > 1_000_000) { await reader.cancel(); throw new Error(); }
-    raw += decoder.decode(value, { stream: true });
-  }
-  const body = JSON.parse(raw + decoder.decode());
-  if (body.version !== null && (typeof body.version !== "string" || !/^[0-9a-f-]{36}$/i.test(body.version))) throw new Error();
-  return { documents: validateDocuments(body.documents), version: body.version as string | null };
 }
 
 async function handle(request: Request) {
@@ -49,9 +33,13 @@ async function handle(request: Request) {
       if (error) return reply({ error: "Private storage unavailable. Check the project_context schema." }, 503);
       return reply(data ?? { documents: [], version: null });
     }
-    const payload = await readPayload(request).catch(() => null);
-    if (!payload) return reply({ error: "Invalid or oversized context." }, 400);
-    const { documents, version } = payload;
+    const payload = await readBoundedJson(request, 1_000_000);
+    if (!payload.ok) return reply({ error: payload.error }, payload.status);
+    const version = payload.value.version;
+    if (version !== null && (typeof version !== "string" || !/^[0-9a-f-]{36}$/i.test(version))) return reply({ error: "Invalid context version." }, 400);
+    let documents;
+    try { documents = validateDocuments(payload.value.documents); }
+    catch { return reply({ error: "Invalid context documents." }, 400); }
     if (!version && !documents.length) return reply({ error: "Nothing to save." }, 400);
     const values = { documents, version: crypto.randomUUID(), updated_at: new Date().toISOString() };
     const query = !version ? table.insert({ ...scope, ...values })

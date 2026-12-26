@@ -132,6 +132,7 @@ function setup(t, streamMode = "text") {
   } });
   const mocks = {
     "next/server": { NextResponse: Response },
+    "@/lib/boundedJson": load("lib/boundedJson.ts"),
     "@/lib/auth": { auth: async () => state.user ? { user: { id: state.user }, accessToken: "github" } : null },
     "@/lib/validation": load("lib/validation.ts"),
     "@/lib/aiContext": contextFor(db),
@@ -150,12 +151,12 @@ function setup(t, streamMode = "text") {
   };
   const summary = load("app/api/summary/route.ts", mocks);
   const chat = load("app/api/chat/route.ts", mocks);
-  const request = (useContext, extra = {}) => new Request("http://localhost/api", { method: "POST", body: JSON.stringify({
+  const request = (useContext, extra = {}) => new Request("http://localhost/api", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
     ...extra,
     owner: "org", repo: "repo", path: "refund.ts", user_id: "mallory", repository_id: 666, useContext,
     messages: [{ id: "1", role: "user", parts: [{ type: "text", text: "Explain refunds" }] }],
   }) });
-  return { state, model, summary: (flag, extra) => summary.POST(request(flag, extra)), chat: flag => chat.POST(request(flag)) };
+  return { state, model, summary: (flag, extra) => summary.POST(request(flag, extra)), chat: (flag, extra) => chat.POST(request(flag, extra)) };
 }
 
 test("a pinned summary reuses the model result only after verifying the current version and access", async t => {
@@ -254,4 +255,15 @@ test("chat tools reuse the pinned tree and content, even across concurrent calls
   assert.equal(fileReads, 6);
   await getChatTools("org", "repo", "other-token", "commit").listFiles.execute({path:""});
   assert.equal(treeReads, 2);
+});
+
+
+test("oversized AI payloads are rejected before repository or provider work", async t => {
+  const { state, summary, chat, model } = setup(t);
+  assert.equal((await summary(false, { padding: "x".repeat(6000) })).status, 413);
+  assert.equal((await chat(false, { padding: "x".repeat(20000) })).status, 413);
+  assert.equal(state.fileReads, 0);
+  assert.equal(state.lookups, 0);
+  assert.equal(state.prompts.length, 0);
+  assert.equal(model.doStreamCalls.length, 0);
 });
