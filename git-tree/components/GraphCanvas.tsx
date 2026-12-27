@@ -187,7 +187,7 @@ export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, acti
 
   return (
     <div className="graph-surface h-full w-full overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl shadow-slate-950/5 dark:border-white/10 dark:bg-[#11172a] dark:shadow-black/30 [&_.react-flow__node.selected]:outline-2 [&_.react-flow__node.selected]:outline-indigo-600">
-      <div className="absolute left-4 top-4 z-10 max-h-[45%] overflow-y-auto max-w-[calc(100%-2rem)] rounded-xl border border-slate-200 bg-white/95 px-3 py-2 shadow-lg backdrop-blur dark:border-white/10 dark:bg-slate-900/95">
+      <div className="absolute left-4 top-4 z-10 max-sm:max-h-[45%] max-sm:overflow-y-auto max-w-[calc(100%-2rem)] rounded-xl border border-slate-200 bg-white/95 px-3 py-2 shadow-lg backdrop-blur dark:border-white/10 dark:bg-slate-900/95">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
           <div>
             <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">{isTreeView ? "Folder-first view" : "Dependency view"}</p>
@@ -275,7 +275,8 @@ export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, acti
         </div>
       )}
       <ReactFlow
-        key={`${mode}:${filterKey}`}
+        key={`${mode}:${filterKey}:${current}`}
+        nodesFocusable={false}
         defaultNodes={displayedNodes}
         onlyRenderVisibleElements={displayedNodes.length > 100}
         edges={displayedEdges}

@@ -91,3 +91,16 @@ test("repeat OAuth grants keep one owner while rotating opaque vault handles",as
  assert.notEqual(a.handle,b.handle);assert.equal(vault.size,2);
  assert.doesNotMatch(JSON.stringify(a),/fixture-token/);
 });
+
+test("PDF preflight enforces a cumulative expansion budget",async()=>{
+ const {deflateSync}=await import("node:zlib");
+ const source=ts.transpileModule(read("lib/document.worker.ts"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+ const self={postMessage:msg=>{self.result=msg}};
+ new Function("require","exports","self",source)(()=>({}),{},self);
+ for(const [length,ok] of [[100,true],[9000000,false]]){
+   const stream=Buffer.concat([Buffer.from("<< /Filter /FlateDecode >>\nstream\n"),deflateSync(Buffer.alloc(length)),Buffer.from("\nendstream\n")]);
+   const buffer=Uint8Array.from(Buffer.concat([Buffer.from("%PDF-1.5\n"),stream,stream])).buffer;
+   await self.onmessage({data:{docx:false,buffer}});
+   assert.equal(self.result.ok,ok);
+ }
+});
