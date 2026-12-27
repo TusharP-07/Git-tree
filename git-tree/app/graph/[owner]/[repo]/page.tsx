@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import dynamic from "next/dynamic";
 import { useSession } from "next-auth/react";
 import type { Edge, Node } from "reactflow";
@@ -52,21 +52,27 @@ export default function GraphPage() {
 }
 
 function RepositoryScope({ owner, repo }: { owner: string; repo: string }) {
-  const [selection, setSelection] = useState<{ ref?: string; label: string; generation: number }>({ label: "Default branch", generation: 0 });
+  const params = useSearchParams();
+  const ref = params.get("ref") ?? "";
+  const after = params.get("after") ?? "";
+  const pinned = /^[a-f0-9]{40}$/i.test(ref);
+  const [selection, setSelection] = useState<{ ref?: string; label: string; generation: number }>({ ref: pinned ? ref : undefined, label: pinned ? ref.slice(0,7) : "Default branch", generation: 0 });
   return <RepositoryWorkspace
     key={selection.generation}
     owner={owner}
     repo={repo}
     initialRef={selection.ref}
+    after={pinned && selection.generation===0 && /^[a-f0-9]{40}$/i.test(after) ? after : undefined}
     selectionLabel={selection.label}
     onSelectRevision={(ref, label) => setSelection(current => ({ ref, label: label ?? "Default branch", generation: current.generation + 1 }))}
   />;
 }
 
-function RepositoryWorkspace({ owner, repo, initialRef, selectionLabel, onSelectRevision }: {
+function RepositoryWorkspace({ owner, repo, initialRef, after, selectionLabel, onSelectRevision }: {
   owner: string;
   repo: string;
   initialRef?: string;
+  after?: string;
   selectionLabel: string;
   onSelectRevision: (ref?: string, label?: string) => void;
 }) {
@@ -159,7 +165,8 @@ function RepositoryWorkspace({ owner, repo, initialRef, selectionLabel, onSelect
           <RevisionPicker owner={owner} repo={repo} label={selectionLabel} onSelect={onSelectRevision} />
           <ModeToggle mode={mode} onChange={selectMode} />
           <SnapshotPanel key={revision ?? "loading"} owner={owner} repo={repo} revision={revision} />
-          <RevisionComparison owner={owner} repo={repo} revision={revision} />
+          {revision && <a className="text-xs underline" href={"?ref="+revision} target="_blank" rel="noreferrer">Revision link</a>}
+          <RevisionComparison key={revision} after={after} owner={owner} repo={repo} revision={revision} />
           <ProjectContext owner={owner} repo={repo} onSaved={() => { setContextGeneration(value => value + 1); setBusinessFocus(null); }} />
           <button type="button" disabled={!revision} aria-pressed={businessOpen} onClick={() => { selectMode("dependency"); setBusinessOpen(v => !v); setBusinessFocus(null); }} className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium disabled:opacity-50 ${businessOpen ? "border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300" : "border-slate-200 bg-white text-slate-700 dark:border-white/10 dark:bg-[#121a2e] dark:text-slate-200"}`}><ListChecks size={16} />Business view</button>
           <button 

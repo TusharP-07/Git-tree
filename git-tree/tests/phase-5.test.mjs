@@ -95,3 +95,14 @@ test("one-sided additions cannot empty the other connection sample", () => {
   assert.equal(pair.right.length,12);
   assert.deepEqual(api.connectionSamples(compareTrees(after,before).rows,12).right,pair.left);
 });
+
+test("a GitHub-confirmed manifest move retains both paths and version evidence",()=>{
+ const a="old/package.json",b="new/package.json";
+ const {rows}=compareTrees(tree([file(a,"one")]),tree([file(b,"two")]),{available:true,files:[{path:b,previousPath:a}]});
+ assert.equal(rows.length,1);
+ const diff=compareTechnology(stack([declaration("react","18",a)]),stack([declaration("react","19",b)]),rows);
+ assert.equal(diff.length,1);
+ assert.equal(diff[0].status,"modified");
+ assert.equal(diff[0].left.source,a);
+ assert.equal(diff[0].right.source,b);
+});
