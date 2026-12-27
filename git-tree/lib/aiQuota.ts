@@ -45,7 +45,7 @@ export async function reserveAI(req: Request, user: string, kind: "chat" | "summ
   const daily = Number(process.env.AI_DAILY_TOKEN_BUDGET ?? 24_000_000);
   if (!Number.isSafeInteger(daily) || daily <= 0) return unavailable();
   try {
-    const wait = await client.eval<number>(reserveScript, keys, [id, kind === "chat" ? 300000 : 80000,
+    const wait = await client.eval<(string | number)[], number>(reserveScript, keys, [id, kind === "chat" ? 300000 : 80000,
       12, 60, daily, 2, 6, 3000000, 4, 15, 6000000]);
     if (!Number.isSafeInteger(wait) || wait < 0) return unavailable();
     if (wait) return Response.json({error: "AI quota reached. Retry in " + wait + " seconds."}, {status:429,headers:{"Retry-After":String(wait)}});
