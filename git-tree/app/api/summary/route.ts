@@ -1,3 +1,4 @@
+import { withGitHubDeadline } from "@/lib/github";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { AI_MODEL, getAIKey, OPENAI_RESPONSES_API_URL, providerErrorMessage } from "@/lib/aiProvider";
@@ -13,7 +14,7 @@ import { readBoundedJson } from "@/lib/boundedJson";
 
 const MAX_CONTENT_CHARS = 8000; // keep prompt small — cost & latency control
 
-export async function POST(request: NextRequest) {
+async function handle(request: NextRequest) {
   let release: (() => Promise<void>) | undefined;
   try {
     const payload = await readBoundedJson(request, 4096);
@@ -120,3 +121,5 @@ ${truncated}`;
     return NextResponse.json({ error: "AI summary generation failed. Please try again." }, { status: 500 });
   } finally { await release?.(); }
 }
+
+export const POST = withGitHubDeadline(handle);

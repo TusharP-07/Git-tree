@@ -3,7 +3,46 @@ import type { HistoryEntry, HistoryKind, HistoryPage } from "@/types/repository"
 import { isSafeRepositoryPath, isValidRepository, isValidRevision } from "@/lib/validation";
 
 const GITHUB_API = "https://api.github.com";
-const PUBLIC_REVALIDATE_SECONDS = 300;
+import { AsyncLocalStorage } from "node:async_hooks";
+const requests = new AsyncLocalStorage<AbortSignal>();
+export function withGitHubDeadline<T extends Request>(handler: (req:T)=>Promise<Response>) {
+  return (req:T) => requests.run(AbortSignal.any([req.signal, AbortSignal.timeout(45_000)]), () => handler(req));
+}
+
+let active = 0;
+async function boundedFetch(url: string, options: RequestInit) {
+  const parent = requests.getStore();
+  const deadline = AbortSignal.timeout(10_000);
+  const signal = parent ? AbortSignal.any([parent,deadline]) : deadline;
+  signal.throwIfAborted();
+  if (active >= 32) throw new Error("GitHub requests busy. Retry shortly.");
+  active++;
+  try {
+    const response = await fetch(url,{...options,signal,redirect:"error",cache:"no-store"});
+    if (!response.ok || !response.body) {
+      await response.body?.cancel();
+      return response;
+    }
+    const cap = url.includes("/contents/") ? 256000 : url.includes("/git/trees/") ? 16_000_000 : 4_000_000;
+    if (Number(response.headers.get("content-length")) > cap) {
+      await response.body.cancel();
+      throw new Error("GitHub response exceeds the size limit.");
+    }
+    const reader = response.body.getReader();
+    let size = 0;
+    const chunks: Uint8Array[] = [];
+    while (true) {
+      const {done,value}=await reader.read();
+      if (done) break;
+      size+=value.byteLength;
+      if (size>cap) { await reader.cancel(); throw new Error("GitHub response exceeds the size limit."); }
+      chunks.push(value);
+    }
+    const bytes = Buffer.concat(chunks);
+    if (url.includes("/contents/") && bytes.includes(0)) throw new Error("Binary file skipped.");
+    return new Response(bytes,{status:response.status,headers:response.headers});
+  } finally { active--; }
+}
 
 // Best-effort guest budget per server instance. Never share a user's quota.
 let guestPending = 0;
@@ -33,7 +72,7 @@ async function githubRequest(url: string, options: RequestInit, bulk = false) {
   }
   if (guest) guestPending++;
   let response: Response;
-  try { response = await fetch(url, options); }
+  try { response = await boundedFetch(url, options); }
   finally { if (guest) guestPending--; }
   const remaining = response.headers.get("x-ratelimit-remaining");
   const reset = Number(response.headers.get("x-ratelimit-reset")) * 1000;
@@ -54,9 +93,8 @@ function githubFetchOptions(headers: Record<string, string>, accessToken?: strin
   // Authenticated responses are user-specific and must not enter the shared data cache.
   if (accessToken) return { headers, cache: "no-store" };
 
-  // Public repository data is safe to reuse briefly. This keeps view changes from
-  // repeatedly consuming GitHub's low unauthenticated API allowance.
-  return { headers, next: { revalidate: PUBLIC_REVALIDATE_SECONDS } };
+  // boundedFetch uses no-store for every live authorization check.
+  return { headers };
 }
 
 function repositoryUrl(owner: string, repo: string): string {
@@ -81,7 +119,7 @@ export interface RepositoryTreeResult extends RepositoryRevision {
   truncated: boolean;
 }
 
-const REDIS_CACHE_TTL = 3600;
+const REDIS_CACHE_TTL = 600;
 const MAX_CACHED_CONTENT_CHARS = 250_000;
 const SHA_PATTERN = /^[a-f0-9]{40}$/i;
 
@@ -178,7 +216,7 @@ export async function resolveRepoRevision(owner: string, repo: string, accessTok
 
 export async function fetchRepoTree(owner: string, repo: string, accessToken?: string, ref?: string): Promise<RepositoryTreeResult> {
   const revision = await resolveRepoRevision(owner, repo, accessToken, ref);
-  const cacheKey = `v2:repo-tree:${owner}:${repo}:${revision.treeSha}`;
+  const cacheKey = `v4:repo-tree:${owner}:${repo}:${revision.treeSha}`;
   const cached = await readPublicCache<Pick<RepositoryTreeResult, "tree" | "truncated">>(cacheKey, accessToken);
   if (cached) return { ...cached, ...revision };
 
@@ -200,10 +238,11 @@ export async function fetchFileContent(
 ): Promise<string> {
   const url = repositoryUrl(owner, repo);
   const encodedPath = contentPath(path);
-  const commitSha = ref && SHA_PATTERN.test(ref)
+  const commitSha = (accessToken || bulk) && ref && SHA_PATTERN.test(ref)
     ? ref
     : (await resolveRepoRevision(owner, repo, accessToken, ref)).commitSha;
-  const cacheKey = `v2:file-content:${owner}:${repo}:${commitSha}:${encodedPath}`;
+  const cacheKey = `v4:file-content:${owner}:${repo}:${commitSha}:${encodedPath}`;
+  // Bulk calls follow a fresh, uncached revision resolution.
   const cached = await readPublicCache<{ content: string }>(cacheKey, accessToken);
   if (cached && typeof cached.content === "string") return cached.content;
   const response = await githubRequest(

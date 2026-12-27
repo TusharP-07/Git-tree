@@ -142,7 +142,7 @@ function setup(t, streamMode = "text") {
     "@/lib/tools": { getChatTools: () => streamMode === "tools" ? { listFiles: ai.tool({ inputSchema: ai.jsonSchema({ type: "object", properties: { path: { type: "string" } }, required: ["path"] }), execute: async () => ["README.md"] }) } : {} },
     "@/lib/request-identity": { getRateLimitIdentifier: () => "test", getPersistentUserIdentifier: () => state.user },
     "@/lib/rate-limit": { checkRateLimit: async () => ({ success: true }) },
-    "@/lib/github": { fetchRepoTree: async()=>({commitSha:"abc",tree:[{path:"refund.ts",type:"blob"}]}), resolveRepoRevision: async () => ({ commitSha: "abc" }), fetchFileContent: async () => {
+    "@/lib/github": { withGitHubDeadline: fn=>fn, fetchRepoTree: async()=>({commitSha:"abc",tree:[{path:"refund.ts",type:"blob"}]}), resolveRepoRevision: async () => ({ commitSha: "abc" }), fetchFileContent: async () => {
       state.fileReads++;
       return "function refundApproval() {}";
     } },

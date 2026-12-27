@@ -104,10 +104,10 @@ test("file reads are pinned and empty content is cached", async () => {
   setup();
   assert.equal(await fetchFileContent("owner", "repo", "src/helper.ts", undefined, a), "");
   assert.equal(await fetchFileContent("owner", "repo", "src/helper.ts", undefined, a), "");
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].url.searchParams.get("ref"), a);
+  assert.equal(calls.filter(c=>c.url.pathname.includes("/contents/")).length, 1);
+  assert.equal(calls[1].url.searchParams.get("ref"), a);
   await fetchFileContent("owner", "repo", "src/helper.ts", undefined, b);
-  assert.equal(calls.length, 2);
+  assert.equal(calls.filter(c=>c.url.pathname.includes("/contents/")).length, 2);
 });
 
 test("unchanged blob imports are reused but resolved against the new snapshot", async () => {
@@ -156,6 +156,18 @@ test("public and authenticated analysis stop at their configured bounds", async 
   assert.equal(authResult.nodes.length, 60);
 });
 
+
+test("visibility is checked before a cached guest read, and oversized downloads stop", async () => {
+  setup();
+  await fetchRepoTree("owner","repo",undefined,a);
+  globalThis.fetch = async () => new Response("", {status:404});
+  await assert.rejects(fetchRepoTree("owner","repo",undefined,a), /inaccessible/);
+  globalThis.fetch = async () => new Response(new Uint8Array(256001));
+  await assert.rejects(fetchFileContent("owner","repo","file.ts","fixture",a), /size limit/);
+  const result = await analyzeDependencies("owner","repo",{...snapshot,tree:[
+    {...files[0],size:999999}, {...files[1],path:"vendor/lib.ts"}]});
+  assert.equal(result.nodes.length,0);
+});
 
 test("guest quota preserves history, reports reset and isolates authenticated requests", async () => {
   setup();

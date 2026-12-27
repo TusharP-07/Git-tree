@@ -1,3 +1,4 @@
+import { withGitHubDeadline } from "@/lib/github";
 import { createOpenAI } from "@ai-sdk/openai";
 import { AI_MODEL, getAIKey, providerErrorMessage } from "@/lib/aiProvider";
 import { convertToModelMessages, safeValidateUIMessages, stepCountIs, streamText } from "ai";
@@ -20,7 +21,7 @@ const MAX_CHAT_REQUEST_BYTES = 16_000;
 const MAX_CHAT_OUTPUT_TOKENS = 350;
 const MAX_CHAT_STEPS = 3;
 
-export async function POST(req: NextRequest) {
+async function handle(req: NextRequest) {
   const deadline = AbortSignal.timeout(24_000);
   let release: (() => Promise<void>) | undefined;
   try {
@@ -133,3 +134,5 @@ Always finish with a concise, user-facing answer based on the evidence obtained.
     return NextResponse.json({ error: "An error occurred during chat" }, { status: 500 });
   } finally { await release?.(); }
 }
+
+export const POST = withGitHubDeadline(handle);
