@@ -25,7 +25,7 @@ async function handle(request: Request) {
   if (!supabase) return reply({ error: "Private storage is unavailable." }, 503);
   if (!(await checkRateLimit("context:" + userId)).success) return reply({ error: "Too many requests. Try again shortly." }, 429);
   try {
-    const scope = await contextScope(owner, repo, userId, session.accessToken);
+    const scope = await contextScope(owner, repo, userId, session.accessToken, request.signal);
     if (!scope) return reply({ error: "Could not verify GitHub repository access." }, 403);
     const table = supabase.from("project_context");
     if (request.method === "GET") {

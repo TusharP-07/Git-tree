@@ -19,7 +19,7 @@ function load(path, mocks = {}) {
 }
 
 const documents = [{ path: "spec.md", text: "Private payroll\nBR-42: Refunds must have approval.\nUsers must register." }];
-const access = load("lib/contextAccess.ts");
+const access = load("lib/contextAccess.ts",{"./github":{boundedFetch:(...args)=>fetch(...args)}});
 function contextFor(db) {
   return load("lib/aiContext.ts", {
     "./contextAccess": access, "./projectContext": load("lib/projectContext.ts"), "./supabase": { supabase: db },

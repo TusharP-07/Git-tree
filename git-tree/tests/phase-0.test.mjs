@@ -211,3 +211,13 @@ test("tree retains nodes below the fourth level",()=>{
   const items=["a","a/b","a/b/c","a/b/c/d","a/b/c/d/e","a/b/c/d/e/file.ts"].map(path=>({type:path.endsWith(".ts")?"blob":"tree",path}));
   assert.equal(buildTreeGraph(items).edges.length,5);
 });
+
+test("transient authenticated GitHub reads retry once and cancelled calls never start",async t=>{
+ const {fetchRepoHistory,boundedFetch}=load("lib/github.ts");
+ let n=0;
+ t.mock.method(globalThis,"fetch",async()=>{n++;return new Response(null,{status:503})});
+ await assert.rejects(fetchRepoHistory("owner","repo","branches",1,"fixture"),/503/);
+ assert.equal(n,2);
+ await assert.rejects(boundedFetch("https://example.org",{signal:AbortSignal.abort()}),{name:"AbortError"});
+ assert.equal(n,2);
+});

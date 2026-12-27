@@ -10,10 +10,10 @@ export function withGitHubDeadline<T extends Request>(handler: (req:T)=>Promise<
 }
 
 let active = 0;
-async function boundedFetch(url: string, options: RequestInit) {
+export async function boundedFetch(url: string, options: RequestInit) {
   const parent = requests.getStore();
   const deadline = AbortSignal.timeout(10_000);
-  const signal = parent ? AbortSignal.any([parent,deadline]) : deadline;
+  const signal = AbortSignal.any([deadline,...(parent ? [parent] : []),...(options.signal ? [options.signal] : [])]);
   signal.throwIfAborted();
   if (active >= 32) throw new Error("GitHub requests busy. Retry shortly.");
   active++;
@@ -72,7 +72,14 @@ async function githubRequest(url: string, options: RequestInit, bulk = false) {
   }
   if (guest) guestPending++;
   let response: Response;
-  try { response = await boundedFetch(url, options); }
+  try {
+    response = await boundedFetch(url, options);
+    // One bounded retry for transient gateway failures. Never replay a quota denial.
+    if (!bulk && [502,503,504].includes(response.status) && !response.headers.has("retry-after")) {
+      await new Promise(resolve => setTimeout(resolve, 200 + Math.floor(Math.random()*151)));
+      response = await boundedFetch(url, options);
+    }
+  }
   finally { if (guest) guestPending--; }
   const remaining = response.headers.get("x-ratelimit-remaining");
   const reset = Number(response.headers.get("x-ratelimit-reset")) * 1000;
@@ -211,6 +218,7 @@ export async function resolveRepoRevision(owner: string, repo: string, accessTok
       !SHA_PATTERN.test(commitSha) || !SHA_PATTERN.test(treeSha)) {
     throw new Error("GitHub returned an invalid commit snapshot");
   }
+  if (ref && SHA_PATTERN.test(ref) && ref.toLowerCase() !== commitSha.toLowerCase()) throw new Error("GitHub returned a different commit");
   return { commitSha, treeSha };
 }
 

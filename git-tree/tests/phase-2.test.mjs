@@ -140,7 +140,7 @@ test("private context route isolates users, checks access and detects stale upda
   }};
   t.mock.method(globalThis,"fetch",async url => allowed ? Response.json({id:url.endsWith("/other") ? 2 : 1}) : new Response(null,{status:403}));
   const route = load("app/api/context/route.ts", {
-    "@/lib/contextAccess": load("lib/contextAccess.ts"),
+    "@/lib/contextAccess": load("lib/contextAccess.ts",{"./github":{boundedFetch:(...args)=>fetch(...args)}}),
     "@/lib/boundedJson": load("lib/boundedJson.ts"),
     "@/lib/auth": {auth: async () => user ? {user:{id:user},accessToken:"mock"} : null},
     "@/lib/supabase": {supabase:db},
