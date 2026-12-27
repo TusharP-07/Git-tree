@@ -61,7 +61,7 @@ const edgeSearch = (item: { source: string; target: string }) => `${item.source}
 async function fetchStage<T>(kind: string, owner: string, repo: string, ref: string | undefined, signal: AbortSignal): Promise<T> {
   const q = new URLSearchParams({ owner, repo });
   if (ref) q.set("ref", ref);
-  const response = await fetch(`/api/${kind}?${q}`, { cache: "no-store", signal });
+  const response = await fetch(`/api/${kind}?${q}`, { cache: "no-store", signal: AbortSignal.any([signal,AbortSignal.timeout(25000)]) });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || `Could not load ${kind}`);
   return data;
@@ -77,15 +77,15 @@ async function fetchPair<T>(kind: string, owner: string, repo: string, before: s
   return response.json();
 }
 
-export default function RevisionComparison({ owner, repo, revision }: { owner: string; repo: string; revision?: string }) {
-  const [open, setOpen] = useState(false);
-  return <><button type="button" disabled={!revision} onClick={() => setOpen(true)} className={`${button} flex items-center gap-2`}><GitCompareArrows size={16} className="text-indigo-500" /> Compare stages</button>{open && createPortal(<ComparisonWorkspace owner={owner} repo={repo} revision={revision!} onClose={() => setOpen(false)} />, document.body)}</>;
+export default function RevisionComparison({ owner, repo, revision, after }: { after?: string; owner: string; repo: string; revision?: string }) {
+  const [open, setOpen] = useState(Boolean(revision && after));
+  return <><button type="button" disabled={!revision} onClick={() => setOpen(true)} className={`${button} flex items-center gap-2`}><GitCompareArrows size={16} className="text-indigo-500" /> Compare stages</button>{open && createPortal(<ComparisonWorkspace after={after} owner={owner} repo={repo} revision={revision!} onClose={() => setOpen(false)} />, document.body)}</>;
 }
 
-function ComparisonWorkspace({ owner, repo, revision, onClose }: { owner: string; repo: string; revision: string; onClose: () => void }) {
+function ComparisonWorkspace({ owner, repo, revision, after, onClose }: { after?: string; owner: string; repo: string; revision: string; onClose: () => void }) {
   const { status } = useSession();
   const [left, setLeft] = useState<Choice>({ ref: revision, label: `Current view · ${revision.slice(0, 7)}` });
-  const [right, setRight] = useState<Choice>({ label: "Default branch" });
+  const [right, setRight] = useState<Choice>(after ? {ref:after,label:after.slice(0,7)} : { label: "Default branch" });
   const [result, setResult] = useState<Result>();
   const [evidence, setEvidence] = useState<ChangeEvidence>();
   const [evidenceState, setEvidenceState] = useState<"idle" | "loading" | "failed">("idle");
@@ -99,8 +99,8 @@ function ComparisonWorkspace({ owner, repo, revision, onClose }: { owner: string
   const closeRef = useRef<HTMLButtonElement>(null);
   useEffect(() => { closeRef.current?.focus(); return () => { controller.current?.abort(); evidenceController.current?.abort(); }; }, []);
 
-  const files = useMemo(() => result ? compareTrees(result.left, result.right) : undefined, [result]);
-  const technology = useMemo(() => stack ? compareTechnology(stack.left, stack.right) : undefined, [stack]);
+  const files = useMemo(() => result ? compareTrees(result.left, result.right,evidence) : undefined, [result,evidence]);
+  const technology = useMemo(() => stack ? compareTechnology(stack.left, stack.right,files?.rows) : undefined, [stack,files]);
   const imports = useMemo(() => dependencies ? compareDependencies(dependencies.left, dependencies.right) : undefined, [dependencies]);
 
   function reset() {
@@ -114,6 +114,8 @@ function ComparisonWorkspace({ owner, repo, revision, onClose }: { owner: string
       const a = fetchStage<TreeStage>("tree", owner, repo, left.ref, job.signal);
       const b = left.ref === right.ref ? a : fetchStage<TreeStage>("tree", owner, repo, right.ref, job.signal);
       const [l, r] = await Promise.all([a, b]);
+      if (left.ref && /^[a-f0-9]{40}$/i.test(left.ref)) assertPinned(left.ref.toLowerCase(),l);
+      if (right.ref && /^[a-f0-9]{40}$/i.test(right.ref)) assertPinned(right.ref.toLowerCase(),r);
       if (!job.signal.aborted) { setResult({ left: l, right: r, labels: { left: left.label, right: right.label } }); void loadEvidence(l.commitSha, r.commitSha); }
     } catch (e) { if (!job.signal.aborted) setError(e instanceof Error ? e.message : "Comparison failed"); }
     finally { if (!job.signal.aborted) setBusy(""); }
@@ -150,19 +152,20 @@ function ComparisonWorkspace({ owner, repo, revision, onClose }: { owner: string
   return <section aria-label="Compare repository stages" role="dialog" onKeyDown={e => { if (e.key === "Escape") onClose(); }} className="fixed inset-2 z-[90] flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 text-slate-800 shadow-2xl dark:border-white/10 dark:bg-[#0c1120] dark:text-slate-100 sm:inset-5">
     <header className="flex items-start justify-between border-b border-slate-200 bg-white px-4 py-4 dark:border-white/10 dark:bg-[#121a2e] sm:px-6"><div><h2 className="flex items-center gap-2 text-lg font-semibold"><GitCompareArrows size={20} className="text-indigo-500" /> Compare versions</h2><p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{owner}/{repo} · Choose an earlier and a later version.</p></div><button ref={closeRef} onClick={onClose} aria-label="Close comparison" className="rounded-lg p-2 hover:bg-slate-100 dark:hover:bg-white/10"><X size={20} /></button></header>
     <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
-      <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 rounded-xl border border-slate-200 bg-white p-3 dark:border-white/10 dark:bg-[#121a2e] sm:gap-4 sm:p-4">
+      <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 rounded-xl border border-slate-200 bg-white p-3 dark:border-white/10 dark:bg-[#121a2e] sm:gap-4 sm:p-4">
         <div className="min-w-0"><p className="mb-2 text-xs font-semibold text-slate-500 dark:text-slate-400">Before</p><RevisionPicker owner={owner} repo={repo} label={left.label} onSelect={(ref, label) => { reset(); setLeft({ ref, label: label ?? "Default branch" }); }} /></div>
         <button type="button" onClick={() => { reset(); setLeft(right); setRight(left); }} title="Swap baseline and target" aria-label="Swap baseline and target" className="rounded-lg p-2 text-indigo-600 hover:bg-indigo-50 dark:text-indigo-300 dark:hover:bg-white/10"><ArrowLeftRight size={18} /></button>
         <div className="min-w-0"><p className="mb-2 text-xs font-semibold text-slate-500 dark:text-slate-400">After</p><RevisionPicker owner={owner} repo={repo} label={right.label} onSelect={(ref, label) => { reset(); setRight({ ref, label: label ?? "Default branch" }); }} /></div>
-        <button type="button" disabled={Boolean(busy)} onClick={() => void compare()} className="col-span-3 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-50">See what changed</button>
+        <button type="button" disabled={Boolean(busy)} onClick={() => void compare()} className="sm:col-span-3 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-50">See what changed</button>
       </div>
-      {busy && <p role="status" className="mt-4 flex items-center gap-2 text-sm text-slate-500"><span className="h-4 w-4 animate-spin rounded-full border-2 border-indigo-500 border-t-transparent" />{busy}</p>}
+      {busy && <p role="status" className="mt-4 flex items-center gap-2 text-sm text-slate-500"><span className="h-4 w-4 animate-spin rounded-full border-2 border-indigo-500 border-t-transparent" />{busy}<button type="button" className="underline" onClick={reset}>Cancel comparison</button></p>}
       {error && <p role="alert" className="mt-4 rounded-lg bg-rose-50 p-3 text-sm text-rose-700 dark:bg-rose-400/10 dark:text-rose-300">{error} <button className="underline" onClick={() => result ? void openTab(tab) : void compare()}>Retry</button></p>}
       {result && files && <div className="mt-4 space-y-4">
+        <a className="text-sm underline" href={"?ref="+result.left.commitSha+"&after="+result.right.commitSha} target="_blank" rel="noreferrer">Link to these two revisions</a>
 
         <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3 dark:border-white/10">{([['files','Project overview'], ['stack','Technologies'], ['dependencies','Connections'], ['impact','Impact analysis']] as const).map(([id, label]) => <button type="button" key={id} disabled={Boolean(busy)} aria-pressed={tab === id} onClick={() => void openTab(id)} className={`rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50 ${tab === id ? "bg-indigo-600 text-white" : "bg-white text-slate-600 dark:bg-white/5 dark:text-slate-300"}`}>{label}</button>)}</div>
         {partial && tab !== "impact" && <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-400/20 dark:bg-amber-400/10 dark:text-amber-100">Analysis is incomplete or bounded. Entries absent from a partial side are marked uncertain, not confirmed added or removed.</p>}
-        {tab === "files" && <><ChangeOverview rows={files.rows} noun="files" /><ChangeHighlights rows={files.rows} evidence={evidence} state={evidenceState} retry={() => void loadEvidence(result.left.commitSha, result.right.commitSha)} /><FolderComparison rows={files.rows} leftLabel={result.labels.left} rightLabel={result.labels.right} leftCount={files.leftCount} rightCount={files.rightCount} /><Details key="file-details" title="See individual file changes"><p className="text-xs text-slate-500 dark:text-slate-400">Files are compared by path, blob SHA and mode. Renamed files appear as removed and added.</p><DiffTable key="files" rows={files.rows} searchText={fileSearch} explain={row => fileChangeExplanation(row, fileEvidence.get(row.key))} render={item => <><p className="break-all font-medium">{item.path}</p><p className="mt-1 font-mono text-[10px] text-slate-500">{item.sha.slice(0, 10)}{item.size !== undefined ? ` · ${item.size.toLocaleString()} bytes` : ""}</p></>} /></Details></>}
+        {tab === "files" && <><ChangeOverview rows={files.rows} noun="files" /><ChangeHighlights rows={files.rows} evidence={evidence} state={evidenceState} retry={() => void loadEvidence(result.left.commitSha, result.right.commitSha)} /><FolderComparison rows={files.rows} leftLabel={result.labels.left} rightLabel={result.labels.right} leftCount={files.leftCount} rightCount={files.rightCount} /><Details key="file-details" title="See individual file changes"><p className="text-xs text-slate-500 dark:text-slate-400">Files are compared by path, blob SHA and mode. Confirmed moves count as modified. Without GitHub rename evidence, moves appear as removals and additions.</p><DiffTable key="files" rows={files.rows} searchText={fileSearch} explain={row => fileChangeExplanation(row, fileEvidence.get(row.key))} render={item => <><p className="break-all font-medium">{item.path}</p><p className="mt-1 font-mono text-[10px] text-slate-500">{item.sha.slice(0, 10)}{item.size !== undefined ? ` · ${item.size.toLocaleString()} bytes` : ""}</p></>} /></Details></>}
         {tab === "stack" && <p className="text-sm text-slate-500 dark:text-slate-400">See which packages the project uses and how their declared versions changed.</p>}
         {tab === "stack" && stack && <div className="grid grid-cols-2 gap-2">{(["left", "right"] as const).map(side => <div key={side} className="rounded-xl border border-slate-200 bg-white p-3 dark:border-white/10 dark:bg-[#121a2e]"><p className="text-xs text-slate-500 dark:text-slate-400">{side === "left" ? "Before" : "After"}</p><p className="mt-1 text-sm font-semibold">{stack[side].declarations.length} declared packages</p><p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{stack[side].languages.slice(0, 4).map(item => item.name).join(", ") || "No recognized languages"}</p>{stack[side].manifests.total === 0 && <p className="mt-1 text-xs text-slate-500">No supported package files found.</p>}</div>)}</div>}
         {tab === "stack" && technology && <><ChangeOverview rows={technology} noun="package declarations" /><TechnologyExamples rows={technology} /><Details key="tech-details" title="See technology versions"><p className="text-xs text-slate-500 dark:text-slate-400">Declared versions and manifest locations, not verified installed versions.</p><DiffTable key="stack" rows={technology} searchText={techSearch} explain={row => row.status === "modified" ? `Declared version changed from ${row.left?.version} to ${row.right?.version}.` : row.status === "added" ? "This package is now declared in the project." : row.status === "removed" ? "This package is no longer declared here." : row.status === "uncertain" ? "The package could not be checked in both versions." : "The declared version stayed the same."} render={item => <><p className="break-all font-semibold">{item.name}</p><p className="mt-1 break-all text-indigo-600 dark:text-indigo-300">{item.version}</p><p className="mt-1 break-all text-[10px] text-slate-500">{item.ecosystem} · {item.scope} · {item.source}</p></>} /></Details></>}

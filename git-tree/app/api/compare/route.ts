@@ -1,3 +1,4 @@
+import { withGitHubDeadline } from "@/lib/github";
 import { githubLimitResponse } from "@/lib/github";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
@@ -14,7 +15,7 @@ const SHA = /^[a-f0-9]{40}$/i;
 const responseHeaders = { "Cache-Control": "private, no-store" };
 export const maxDuration = 60;
 
-export async function GET(request: NextRequest) {
+async function handle(request: NextRequest) {
   const q = request.nextUrl.searchParams;
   const owner = q.get("owner"), repo = q.get("repo"), before = q.get("before"), after = q.get("after"), kind = q.get("kind");
   if (!owner || !repo || !isValidRepository(owner, repo) || !before || !after || !SHA.test(before) || !SHA.test(after) || !["changes", "stack", "connections"].includes(kind ?? "")) return NextResponse.json({ error: "Invalid comparison request." }, { status: 400 });
@@ -47,3 +48,5 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Could not complete comparison." }, { status: 502, headers: responseHeaders });
   }
 }
+
+export const GET = withGitHubDeadline(handle);

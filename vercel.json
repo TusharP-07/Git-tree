@@ -1,0 +1,7 @@
+{
+  "git": {
+    "deploymentEnabled": {
+      "phase-8-security-quality": false
+    }
+  }
+}

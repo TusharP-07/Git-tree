@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { parseGitHubUrl } from "@/lib/github";
+import { parseGitHubUrl } from "@/lib/repositoryUrl";
 import ProjectContext from "./ProjectContext";
 
 export default function UrlInput() {

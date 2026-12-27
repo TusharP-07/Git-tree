@@ -4,7 +4,7 @@ import type { SnapshotOverview, TechnologyDeclaration } from "@/types/repository
 export type ComparisonStatus = "added" | "removed" | "modified" | "unchanged" | "uncertain";
 export type ComparisonRow<T> = { key: string; left?: T; right?: T; status: ComparisonStatus };
 export type TreeStage = { commitSha: string; tree: GitTreeItem[]; truncated: boolean };
-export type DependencyStage = { commitSha: string; nodes: string[]; edges: { source: string; target: string }[]; treeTruncated: boolean; totalSourceFiles: number; analyzedFiles: number; failedFiles: number; analyzedPaths?: string[]; allTargets?: boolean };
+export type DependencyStage = { commitSha: string; nodes: string[]; edges: { source: string; target: string }[]; treeTruncated: boolean; unresolved?: number; configsSkipped?: number; totalSourceFiles: number; analyzedFiles: number; failedFiles: number; analyzedPaths?: string[]; allTargets?: boolean };
 export const MAX_COMPARE_FILES = 25_000;
 
 function compare<T>(left: T[], right: T[], key: (value: T) => string, same: (a: T, b: T) => boolean, leftPartial: boolean, rightPartial: boolean): ComparisonRow<T>[] {
@@ -17,12 +17,21 @@ function compare<T>(left: T[], right: T[], key: (value: T) => string, same: (a: 
   });
 }
 
-export function compareTrees(left: TreeStage, right: TreeStage) {
+export function compareTrees(left: TreeStage, right: TreeStage, evidence?: ChangeEvidence) {
   const a = left.tree.filter(item => item.type === "blob");
   const b = right.tree.filter(item => item.type === "blob");
   const leftPartial = left.truncated || a.length > MAX_COMPARE_FILES;
   const rightPartial = right.truncated || b.length > MAX_COMPARE_FILES;
-  return { leftCount: a.length, rightCount: b.length, leftPartial, rightPartial, rows: compare(a.slice(0, MAX_COMPARE_FILES), b.slice(0, MAX_COMPARE_FILES), f => f.path, (a, b) => a.sha === b.sha && a.mode === b.mode, leftPartial, rightPartial) };
+  const rows = compare(a.slice(0, MAX_COMPARE_FILES), b.slice(0, MAX_COMPARE_FILES), f => f.path, (a, b) => a.sha === b.sha && a.mode === b.mode, leftPartial, rightPartial);
+  const byPath = new Map(rows.map(row=>[row.key,row]));
+  for (const move of evidence?.available ? evidence.files : []) {
+    if (!move.previousPath) continue;
+    const from = byPath.get(move.previousPath), to = byPath.get(move.path);
+    if (from?.status !== "removed" || to?.status !== "added") continue;
+    byPath.delete(from.key);
+    byPath.set(to.key,{...to,left:from.left,status:"modified"});
+  }
+  return {leftCount:a.length,rightCount:b.length,leftPartial,rightPartial,rows:[...byPath.values()]};
 }
 
 export function technologyPartial(stage: SnapshotOverview) {
@@ -33,12 +42,13 @@ function declarationKey(value: TechnologyDeclaration) {
   return JSON.stringify([value.ecosystem, value.scope, value.source, value.name]);
 }
 
-export function compareTechnology(left: SnapshotOverview, right: SnapshotOverview) {
-  return compare(left.declarations, right.declarations, declarationKey, (a, b) => a.version === b.version, technologyPartial(left), technologyPartial(right));
+export function compareTechnology(left: SnapshotOverview, right: SnapshotOverview, files: ComparisonRow<GitTreeItem>[] = []) {
+  const moves = new Map(files.flatMap(r=>r.left && r.right && r.left.path!==r.right.path ? [[r.left.path,r.right.path] as const] : []));
+  return compare(left.declarations, right.declarations, d=>declarationKey({...d,source:moves.get(d.source) ?? d.source}), (a, b) => a.source===b.source && a.version === b.version, technologyPartial(left), technologyPartial(right));
 }
 
 export function dependencyPartial(stage: DependencyStage) {
-  return stage.treeTruncated || stage.analyzedFiles < stage.totalSourceFiles || stage.failedFiles > 0;
+  return stage.treeTruncated || Boolean(stage.unresolved || stage.configsSkipped) || stage.analyzedFiles < stage.totalSourceFiles || stage.failedFiles > 0;
 }
 
 export function compareDependencies(left: DependencyStage, right: DependencyStage) {
@@ -47,7 +57,7 @@ export function compareDependencies(left: DependencyStage, right: DependencyStag
   const b = new Set(right.allTargets && !right.treeTruncated ? right.analyzedPaths : []);
   return rows.map(row => {
     const source = (row.left ?? row.right)!.source;
-    return row.status === "uncertain" && a.has(source) && b.has(source) ? { ...row, status: row.left ? "removed" as const : "added" as const } : row;
+    return row.status === "uncertain" && a.has(source) && b.has(source) && !left.unresolved && !right.unresolved && !left.configsSkipped && !right.configsSkipped ? { ...row, status: row.left ? "removed" as const : "added" as const } : row;
   });
 }
 
@@ -64,6 +74,9 @@ export function assertPinned<T extends { commitSha: string }>(expected: string, 
 
 /** Compact, aligned folder branches for a visual comparison. No additional requests. */
 export function folderOverview(rows: ComparisonRow<GitTreeItem>[], limit = 6) {
+  // Folder totals count both ends of a confirmed move.
+  rows = rows.flatMap<ComparisonRow<GitTreeItem>>(r=>r.left && r.right && r.left.path!==r.right.path ?
+    [{key:r.left.path,left:r.left,status:"removed"},{key:r.right.path,right:r.right,status:"added"}] : [r]);
   const paths = rows.map(row => row.key.split("/"));
   const prefix: string[] = [];
   while (paths.length && paths.every(parts => parts.length > prefix.length + 1 && parts[prefix.length] === paths[0][prefix.length])) prefix.push(paths[0][prefix.length]);
@@ -133,6 +146,6 @@ export function connectionSamples(rows: ComparisonRow<GitTreeItem>[], limit: num
   const candidates = rows.filter(row => /\.(js|jsx|ts|tsx|py)$/i.test(row.key));
   const rank = (status: ComparisonStatus) => status === "modified" ? 0 : status === "unchanged" ? 2 : 1;
   candidates.sort((a,b) => rank(a.status) - rank(b.status) || a.key.localeCompare(b.key));
-  const select = (side: "left" | "right") => candidates.filter(row => row[side]).slice(0, limit).map(row => row.key);
+  const select = (side: "left" | "right") => candidates.filter(row => row[side]).slice(0, limit).map(row => row[side]!.path ?? row.key);
   return { left: select("left"), right: select("right") };
 }

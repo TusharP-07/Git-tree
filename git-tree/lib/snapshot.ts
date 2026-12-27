@@ -99,7 +99,7 @@ export async function analyzeSnapshot(owner: string, repo: string, snapshot: Rep
   for (let start = 0; start < selected.length; start += 3) {
     const batch = await Promise.all(selected.slice(start, start + 3).map(async file => {
       const kind = manifestKind(file.path)!;
-      const key = `v3:manifest:${owner}:${repo}:${kind}:${file.sha}`;
+      const key = `v4:manifest:${owner}:${repo}:${kind}:${file.sha}`;
       try {
         let pending = parsedByBlob.get(key);
         if (!pending) {

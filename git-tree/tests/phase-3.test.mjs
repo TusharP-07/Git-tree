@@ -19,7 +19,7 @@ function load(path, mocks = {}) {
 }
 
 const documents = [{ path: "spec.md", text: "Private payroll\nBR-42: Refunds must have approval.\nUsers must register." }];
-const access = load("lib/contextAccess.ts");
+const access = load("lib/contextAccess.ts",{"./github":{boundedFetch:(...args)=>fetch(...args)}});
 function contextFor(db) {
   return load("lib/aiContext.ts", {
     "./contextAccess": access, "./projectContext": load("lib/projectContext.ts"), "./supabase": { supabase: db },
@@ -109,7 +109,7 @@ function setup(t, streamMode = "text") {
     return state.allowed ? Response.json({ id: 31 }) : new Response(null, { status: 403 });
   });
   const db = { from(table) {
-    if (table === "chat_history") return { insert: row => state.history.push(row) };
+    if (table === "chat_history") return { insert: row => {state.history.push(row);return {error:null}} };
     assert.equal(table, "project_context");
     return { select() { return this; }, match(scope) { state.scopes.push(scope); return this; },
       maybeSingle: async () => ({ data: { documents: state.documents, version: "v1" } }) };
@@ -131,6 +131,8 @@ function setup(t, streamMode = "text") {
     ]) };
   } });
   const mocks = {
+    "@/lib/aiQuota": { reserveAI: async () => async () => {} },
+    "@/lib/aiSafety": load("lib/aiSafety.ts"),
     "next/server": { NextResponse: Response },
     "@/lib/boundedJson": load("lib/boundedJson.ts"),
     "@/lib/auth": { auth: async () => state.user ? { user: { id: state.user }, accessToken: "github" } : null },
@@ -140,7 +142,7 @@ function setup(t, streamMode = "text") {
     "@/lib/tools": { getChatTools: () => streamMode === "tools" ? { listFiles: ai.tool({ inputSchema: ai.jsonSchema({ type: "object", properties: { path: { type: "string" } }, required: ["path"] }), execute: async () => ["README.md"] }) } : {} },
     "@/lib/request-identity": { getRateLimitIdentifier: () => "test", getPersistentUserIdentifier: () => state.user },
     "@/lib/rate-limit": { checkRateLimit: async () => ({ success: true }) },
-    "@/lib/github": { resolveRepoRevision: async () => ({ commitSha: "abc" }), fetchFileContent: async () => {
+    "@/lib/github": { withGitHubDeadline: fn=>fn, fetchRepoTree: async()=>({commitSha:"abc",tree:[{path:"refund.ts",type:"blob"}]}), resolveRepoRevision: async () => ({ commitSha: "abc" }), fetchFileContent: async () => {
       state.fileReads++;
       return "function refundApproval() {}";
     } },
@@ -152,7 +154,7 @@ function setup(t, streamMode = "text") {
   const summary = load("app/api/summary/route.ts", mocks);
   const chat = load("app/api/chat/route.ts", mocks);
   const request = (useContext, extra = {}) => new Request("http://localhost/api", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
-    ...extra,
+    consent: true, saveHistory:true, ...extra,
     owner: "org", repo: "repo", path: "refund.ts", user_id: "mallory", repository_id: 666, useContext,
     messages: [{ id: "1", role: "user", parts: [{ type: "text", text: "Explain refunds" }] }],
   }) });
@@ -203,7 +205,7 @@ test("denied access and guest requests cannot retrieve or send private context",
   assert.equal((await summary(true)).status, 503);
   assert.equal((await chat(true)).status, 503);
   state.user = null;
-  assert.equal((await chat(true)).status, 503);
+  assert.equal((await chat(true)).status, 401);
   assert.equal((await summary(true)).status, 401);
   assert.equal(state.scopes.length + state.prompts.length + model.doStreamCalls.length, 0);
 });
@@ -242,8 +244,8 @@ test("chat does not save empty responses to conversation history", async t => {
 test("chat tools reuse the pinned tree and content, even across concurrent calls, and bound reads", async () => {
   let treeReads = 0, fileReads = 0;
   const zod = await import("zod");
-  const { getChatTools } = load("lib/tools.ts", { ai, zod, "./github": {
-    fetchRepoTree: async () => { treeReads++; return { tree: [{path: "src/main.ts", type: "blob"}, {path: "README.md", type: "blob"}] }; },
+  const { getChatTools } = load("lib/tools.ts", { ai, zod, "./aiSafety":load("lib/aiSafety.ts"), "./github": {
+    fetchRepoTree: async () => { treeReads++; return { tree: [...Array.from({length:7},(_,i)=>({path:"file"+i+".ts",type:"blob"})), {path: "src/main.ts", type: "blob"}, {path: "README.md", type: "blob"}] }; },
     fetchFileContent: async () => { fileReads++; return "code"; },
   } });
   const tools = getChatTools("org", "repo", "token", "commit");

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { chatTransport } from "@/lib/chatTransport";
 import { useChat } from "@ai-sdk/react";
 import { useSession } from "next-auth/react";
 import { ArrowDown, FileCode, GitBranch, ListChecks, Search, Sparkles } from "lucide-react";
@@ -36,13 +37,14 @@ function StageGraph({ title, stage, seed }: { title: string; stage: StageImpact;
 }
 
 function ImpactAssistant({ owner, repo, row, impact, before, after, ids, canUseSavedContext }: { owner: string; repo: string; row: ComparisonRow<GitTreeItem>; impact: ImpactResult; before: string; after: string; ids: string[]; canUseSavedContext: boolean }) {
+  const signedIn = Boolean(useSession().data?.user?.id);
   const [useContext, setUseContext] = useState(false);
-  const { messages, sendMessage, regenerate, status, error } = useChat({ id: JSON.stringify(["impact", owner, repo, before, after, row.key]) });
+  const { messages, sendMessage, regenerate, status, error } = useChat({ transport: chatTransport(), id: JSON.stringify(["impact", owner, repo, before, after, row.key]) });
   const loading = status === "submitted" || status === "streaming";
   const response = messages.filter(message=>message.role === "assistant").at(-1)?.parts.filter(part=>part.type==="text").map(part=>part.text).join("").trim();
   const request = { body: { owner, repo, ref: after, useContext } };
   function explain() {
-    if (loading) return;
+    if (loading || !window.confirm("Allow OpenAI to process this comparison and selected source, including private code? Answers can be incomplete.")) return;
     if (messages.length) void regenerate(request);
     else void sendMessage({ text: impactPrompt(row, impact, before, after, useContext ? ids : []) }, request);
   }
@@ -50,7 +52,7 @@ function ImpactAssistant({ owner, repo, row, impact, before, after, ids, canUseS
     <h3 className="flex items-center gap-2 text-sm font-semibold"><Sparkles size={16} className="text-indigo-500"/>Explain the impact with AI</h3>
     <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">Optional: sends the selected file and bounded import evidence from both commits to OpenAI. The AI can inspect the after version; the before version is represented by the observed evidence. Local drafts are never sent.</p>
     {canUseSavedContext && <label className="mt-3 flex items-start gap-2 text-xs"><input type="checkbox" className="mt-0.5 accent-indigo-600" checked={useContext} disabled={loading || messages.length>0} onChange={e=>setUseContext(e.target.checked)}/><span>Include relevant saved business context in the AI request.</span></label>}
-    <button type="button" disabled={loading} onClick={explain} className={`${action} mt-3`}>{loading ? "Preparing explanation…" : messages.length ? "Retry explanation" : "Explain with AI"}</button>
+    <button type="button" disabled={loading || !signedIn} onClick={explain} className={`${action} mt-3`}>{!signedIn ? "Sign in to use AI" : loading ? "Preparing explanation…" : messages.length ? "Retry explanation" : "Explain with AI"}</button>
     {response && <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-relaxed">{response}</p>}
     {!loading && messages.length>0 && !response && <p role="alert" className="mt-3 text-xs text-rose-600 dark:text-rose-300">{error?.message || "No explanation was generated. You can retry."}</p>}
   </section>;

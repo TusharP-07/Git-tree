@@ -20,7 +20,7 @@ export function traceImpact(stage: DependencyStage, seed: string, present: boole
   }
   const seen = new Set([seed]);
   const links: ImpactLink[] = [];
-  let limited = stage.edges.length > MAX_IMPACT_EDGES || stage.treeTruncated || stage.analyzedFiles < stage.totalSourceFiles || stage.failedFiles > 0;
+  let limited = stage.edges.length > MAX_IMPACT_EDGES || stage.treeTruncated || Boolean(stage.unresolved || stage.configsSkipped) || stage.analyzedFiles < stage.totalSourceFiles || stage.failedFiles > 0;
   const add = (target: string, depth: 1 | 2) => {
     for (const source of [...(reverse.get(target) ?? [])].sort()) {
       if (seen.has(source)) continue;
@@ -36,9 +36,9 @@ export function traceImpact(stage: DependencyStage, seed: string, present: boole
 
 export type ImpactResult = { seed: string; before: StageImpact; after: StageImpact; paths: string[] };
 export function compareImpact(row: ComparisonRow<GitTreeItem>, before: DependencyStage, after: DependencyStage): ImpactResult {
-  const left = traceImpact(before, row.key, Boolean(row.left));
-  const right = traceImpact(after, row.key, Boolean(row.right));
-  return { seed: row.key, before: left, after: right, paths: [...new Set([row.key, ...left.links.map(x => x.path), ...right.links.map(x => x.path)])] };
+  const left = traceImpact(before, row.left?.path ?? row.key, Boolean(row.left));
+  const right = traceImpact(after, row.right?.path ?? row.key, Boolean(row.right));
+  return { seed: row.key, before: left, after: right, paths: [...new Set([row.key, row.left?.path ?? row.key, ...left.links.map(x => x.path), ...right.links.map(x => x.path)])] };
 }
 
 export function changedRows(rows: ComparisonRow<GitTreeItem>[]) {

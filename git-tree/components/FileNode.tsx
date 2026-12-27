@@ -26,7 +26,7 @@ function FileNode({ data }: NodeProps<FileNodeData>) {
       style={{ borderColor: data.businessMatch ? "#10b981" : isFolder ? "#D97706" : color, minWidth: 150, ...(data.businessMatch ? { boxShadow: "0 0 0 2px #10b981" } : {}) }}
     >
       <Handle type="target" position={Position.Top} />
-      <div className="flex items-center gap-2">
+      <button type="button" aria-label={data.fullPath} aria-expanded={isFolder ? data.expanded : undefined} className="flex w-full items-center gap-2 rounded focus-visible:outline-2 focus-visible:outline-indigo-500">
         <span
           className={`flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-md text-[11px] font-bold ${
             isFolder ? "bg-amber-500/15 text-amber-700 dark:text-amber-300" : "bg-slate-100 dark:bg-white/10"
@@ -41,7 +41,7 @@ function FileNode({ data }: NodeProps<FileNodeData>) {
             {data.childCount}
           </span>
         )}
-      </div>
+      </button>
       <Handle type="source" position={Position.Bottom} />
     </div>
   );

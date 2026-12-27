@@ -104,10 +104,10 @@ test("file reads are pinned and empty content is cached", async () => {
   setup();
   assert.equal(await fetchFileContent("owner", "repo", "src/helper.ts", undefined, a), "");
   assert.equal(await fetchFileContent("owner", "repo", "src/helper.ts", undefined, a), "");
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].url.searchParams.get("ref"), a);
+  assert.equal(calls.filter(c=>c.url.pathname.includes("/contents/")).length, 1);
+  assert.equal(calls[1].url.searchParams.get("ref"), a);
   await fetchFileContent("owner", "repo", "src/helper.ts", undefined, b);
-  assert.equal(calls.length, 2);
+  assert.equal(calls.filter(c=>c.url.pathname.includes("/contents/")).length, 2);
 });
 
 test("unchanged blob imports are reused but resolved against the new snapshot", async () => {
@@ -157,6 +157,18 @@ test("public and authenticated analysis stop at their configured bounds", async 
 });
 
 
+test("visibility is checked before a cached guest read, and oversized downloads stop", async () => {
+  setup();
+  await fetchRepoTree("owner","repo",undefined,a);
+  globalThis.fetch = async () => new Response("", {status:404});
+  await assert.rejects(fetchRepoTree("owner","repo",undefined,a), /inaccessible/);
+  globalThis.fetch = async () => new Response(new Uint8Array(256001));
+  await assert.rejects(fetchFileContent("owner","repo","file.ts","fixture",a), /size limit/);
+  const result = await analyzeDependencies("owner","repo",{...snapshot,tree:[
+    {...files[0],size:999999}, {...files[1],path:"vendor/lib.ts"}]});
+  assert.equal(result.nodes.length,0);
+});
+
 test("guest quota preserves history, reports reset and isolates authenticated requests", async () => {
   setup();
   const { fetchRepoHistory, githubLimitResponse } = load("lib/github.ts");
@@ -183,4 +195,29 @@ test("guest quota preserves history, reports reset and isolates authenticated re
   await fetchRepoHistory("owner", "repo", "branches", 1, "private");
   assert.equal(hits, 3);
   assert.equal(githubLimitResponse(new Error("Forbidden")), null);
+});
+
+test("nested config aliases and relative imports resolve to a single module",()=>{
+  const {extractImports,resolveImportPath,parseConfig}=load("lib/parseImports.ts");
+  const cfg=parseConfig("packages/ui/tsconfig.json", '{"compilerOptions":{"baseUrl":"src","paths":{"@/*":["*"]}}}');
+  const target="packages/ui/src/lib/view/index.tsx";
+  const resolve=spec=>resolveImportPath("packages/ui/src/page.ts",spec,new Set([target]),false,[cfg]);
+  const imports=extractImports('// require("fake")\nimport "@/lib/view"; export * from "./lib/view"; import("react");',"ts");
+  assert.deepEqual(imports.map(resolve),[target,target,null]);
+  assert.equal(resolveImportPath("pkg/sub/x.py","..api",new Set(["pkg/api.py"]),true),"pkg/api.py");
+});
+test("tree retains nodes below the fourth level",()=>{
+  const {buildTreeGraph}=load("lib/buildTree.ts");
+  const items=["a","a/b","a/b/c","a/b/c/d","a/b/c/d/e","a/b/c/d/e/file.ts"].map(path=>({type:path.endsWith(".ts")?"blob":"tree",path}));
+  assert.equal(buildTreeGraph(items).edges.length,5);
+});
+
+test("transient authenticated GitHub reads retry once and cancelled calls never start",async t=>{
+ const {fetchRepoHistory,boundedFetch}=load("lib/github.ts");
+ let n=0;
+ t.mock.method(globalThis,"fetch",async()=>{n++;return new Response(null,{status:503})});
+ await assert.rejects(fetchRepoHistory("owner","repo","branches",1,"fixture"),/503/);
+ assert.equal(n,2);
+ await assert.rejects(boundedFetch("https://example.org",{signal:AbortSignal.abort()}),{name:"AbortError"});
+ assert.equal(n,2);
 });

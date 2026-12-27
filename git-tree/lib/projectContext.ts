@@ -36,7 +36,14 @@ export function extractRequirements(documents: ContextDocument[]): Requirement[]
   const results: Requirement[] = [];
   for (const doc of documents) {
     const seen = new Set<string>();
-    doc.text.split(/\r?\n/).forEach((raw, index) => {
+    const lines = doc.text.split(/\r?\n/);
+    const values = /\.json$/i.test(doc.path)
+      ? lines.flatMap((line,index)=>Array.from(line.matchAll(/"(?:[^"\\]|\\.)*"/g)).flatMap(m=>{
+          if (/^\s*:/.test(line.slice(m.index!+m[0].length))) return [];
+          try { return [{raw:String(JSON.parse(m[0])),index}]; } catch {return [];}
+        }))
+      : lines.map((raw,index)=>({raw,index}));
+    values.forEach(({raw,index}) => {
       const text = raw.replace(/^\s*(?:[-*#>]+\s*|\d+[.)]\s+)/, "").trim();
       const id = text.match(/\b(?:BR|FR|NFR|REQ|SRS|US)[-_ ]?\d+\b/i)?.[0];
       if (!id && !/\b(must|shall|should|required to|may only|cannot|needs? to|as an? .+? i want|only if|is prohibited)\b/i.test(text)) return;

@@ -1,3 +1,4 @@
+import { withGitHubDeadline } from "@/lib/github";
 import { githubLimitResponse } from "@/lib/github";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
@@ -6,7 +7,7 @@ import { isValidRepository, isValidRevision } from "@/lib/validation";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getRateLimitIdentifier } from "@/lib/request-identity";
 
-export async function GET(request: NextRequest) {
+async function handle(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const owner = searchParams.get("owner");
   const repo = searchParams.get("repo");
@@ -43,3 +44,5 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: message }, { status: 502 });
   }
 }
+
+export const GET = withGitHubDeadline(handle);
