@@ -30,7 +30,7 @@ end
 return 0`;
 
 export function trustedAddress(req: Request) {
-  const ip = process.env.VERCEL === "1" ? req.headers.get("x-vercel-forwarded-for")?.trim() : undefined;
+  const ip = process.env.VERCEL === "1" ? req.headers.get("x-forwarded-for")?.trim() : undefined;
   return ip && isIP(ip) ? ip : "shared";
 }
 

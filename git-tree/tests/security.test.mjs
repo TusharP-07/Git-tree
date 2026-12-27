@@ -77,3 +77,17 @@ test("history deletion binds the authenticated owner and rejects cross-site requ
  assert.equal((await DELETE(req("same-origin"))).status,204);
  assert.deepEqual(calls,[["user_id","alice"]]);
 });
+
+test("repeat OAuth grants keep one owner while rotating opaque vault handles",async t=>{
+ const old=process.env.AUTH_SECRET;
+ process.env.AUTH_SECRET="fixture";
+ t.after(()=>{if(old===undefined)delete process.env.AUTH_SECRET;else process.env.AUTH_SECRET=old});
+ let config;
+ const vault=new Map();
+ load("lib/auth.ts",{"next-auth":{default:c=>{config=c;return {}}},"next-auth/providers/github":{default:()=>({})},"next-auth/jwt":{encode:async({token})=>{assert.equal(token.sub,"github:42");return "sealed"}},"next/headers":{},"./redis":{redis:{setex:async(k,ttl,v)=>vault.set(k,v)}}});
+ const signIn=sub=>config.callbacks.jwt({token:{sub},account:{provider:"github",providerAccountId:"42",access_token:"fixture-token"}});
+ const a=await signIn("first"),b=await signIn("second");
+ assert.equal(a.sub,b.sub);assert.equal(a.sub,"github:42");
+ assert.notEqual(a.handle,b.handle);assert.equal(vault.size,2);
+ assert.doesNotMatch(JSON.stringify(a),/fixture-token/);
+});

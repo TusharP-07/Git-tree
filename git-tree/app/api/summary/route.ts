@@ -37,9 +37,6 @@ async function handle(request: NextRequest) {
 
     const session = await auth();
     const accessToken = session?.accessToken;
-    if (!accessToken) {
-      return NextResponse.json({ error: "Sign in to generate AI summaries" }, { status: 401 });
-    }
 
     if (!session?.user?.id || !accessToken) return NextResponse.json({error:"Sign in with GitHub to use AI."}, {status:401});
     if (payload.value.consent !== true) return NextResponse.json({error:"Allow source processing first."}, {status:403});

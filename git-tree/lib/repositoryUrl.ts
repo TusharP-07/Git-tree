@@ -17,4 +17,3 @@ export function parseGitHubUrl(url: string): { owner: string; repo: string } | n
     return null;
   }
 }
-

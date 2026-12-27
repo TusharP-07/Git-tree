@@ -5,7 +5,7 @@ type RequestUser = {
 };
 
 function clientIp(request: Request): string | null {
-  return process.env.VERCEL === "1" ? request.headers.get("x-vercel-forwarded-for")?.trim() || null : null;
+  return process.env.VERCEL === "1" ? request.headers.get("x-forwarded-for")?.trim() || null : null;
 }
 
 /**

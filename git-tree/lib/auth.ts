@@ -21,7 +21,9 @@ export const { handlers, signIn, signOut } = NextAuth({
   callbacks: {
     async jwt({ token, account }) {
       if (account) {
-        if (!redis || !secret || !token.sub || !account.access_token) return null;
+        if (!redis || !secret || account.provider !== "github" || !/^\d+$/.test(account.providerAccountId) || !account.access_token) return null;
+        // Without an adapter, Auth.js assigns a fresh random subject on sign-in.
+        token.sub = "github:" + account.providerAccountId;
         const handle = crypto.randomUUID();
         const salt = vaultKey(handle);
         const sealed = await encode({ secret, salt, maxAge: lifetime, token: {
@@ -55,7 +57,7 @@ export async function auth() {
   const token = await getToken({ req: { headers: { cookie } }, secret, secureCookie });
   if (!token?.sub || typeof token.handle !== "string" || typeof token.until !== "number" || token.until <= Date.now()) return null;
   const salt = vaultKey(token.handle);
-  const sealed = await redis?.get<string>(salt);
+  const sealed = await redis?.get<string>(salt).catch(() => { throw new Error("Session service unavailable"); });
   if (!sealed) throw new Error("Session expired. Sign in again.");
   const value = await decode({ token: sealed, secret, salt });
   if (value?.sub !== token.sub || typeof value.credential !== "string") throw new Error("Invalid session");
