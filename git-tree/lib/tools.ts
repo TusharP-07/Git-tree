@@ -1,3 +1,4 @@
+import { allowedSource, redact } from "./aiSafety";
 import { tool } from "ai";
 import { z } from "zod";
 import { fetchRepoTree, fetchFileContent } from "./github";
@@ -44,12 +45,12 @@ export function getChatTools(owner: string, repo: string, accessToken?: string, 
         if (listings.size >= MAX_DISTINCT_LISTS) return ["Directory exploration limit reached. Answer using the available evidence."];
         tree ??= fetchRepoTree(owner, repo, accessToken, ref);
         const pending = tree.then(snapshot => {
-          const children = listChildren(snapshot.tree, key);
+          const children = listChildren(snapshot.tree.filter(item=>allowedSource(item.path)), key).map(redact).slice(0,80).map(s=>s.slice(0,180));
           if (key) return children;
           // Include a few overview paths even in nested projects, so the next step can read useful files directly.
-          const hints = snapshot.tree.filter(item => item.type === "blob" && /(?:^|\/)(?:readme(?:\.[^/]+)?|package\.json|requirements\.txt|pyproject\.toml)$/i.test(item.path) && !/(?:^|\/)(?:node_modules|vendor|\.git)(?:\/|$)/.test(item.path)).sort((a, b) => a.path.split("/").length - b.path.split("/").length || a.path.localeCompare(b.path)).slice(0, 12).map(item => item.path);
+          const hints = snapshot.tree.filter(item => item.type === "blob" && allowedSource(item.path) && /(?:^|\/)(?:readme(?:\.[^/]+)?|package\.json|requirements\.txt|pyproject\.toml)$/i.test(item.path) && !/(?:^|\/)(?:node_modules|vendor|\.git)(?:\/|$)/.test(item.path)).sort((a, b) => a.path.split("/").length - b.path.split("/").length || a.path.localeCompare(b.path)).slice(0, 12).map(item => redact(item.path));
           return hints.length ? [...children, "Overview files available (read the exact paths):", ...hints] : children;
-        }).catch((err: Error) => [err.message]);
+        }).catch(() => ["Listing unavailable."]);
         listings.set(key, pending);
         return pending;
       },
@@ -61,7 +62,13 @@ export function getChatTools(owner: string, repo: string, accessToken?: string, 
         const existing = contents.get(path);
         if (existing) return existing;
         if (contents.size >= MAX_DISTINCT_FILE_READS) return "File read limit reached. Answer using the available evidence.";
-        const pending = fetchFileContent(owner, repo, path, accessToken, ref).then(content => content.length > MAX_CHAT_FILE_CHARS ? `${content.slice(0, MAX_CHAT_FILE_CHARS)}\n\n[File truncated for chat.]` : content).catch((err: Error) => `Error fetching file: ${err.message}`);
+        if (!allowedSource(path)) return "File excluded.";
+        tree ??= fetchRepoTree(owner, repo, accessToken, ref);
+        const pending = tree.then(snapshot => {
+          const file = snapshot.tree.find(f => f.path === path && f.type === "blob");
+          if (!file || file.mode === "120000" || (file.size ?? 0) > 256000) return "File excluded.";
+          return fetchFileContent(owner, repo, path, accessToken, ref);
+        }).then(redact).then(content => content.length > MAX_CHAT_FILE_CHARS ? `${content.slice(0, MAX_CHAT_FILE_CHARS)}\n\n[File truncated for chat.]` : content).catch(() => "File unavailable.");
         contents.set(path, pending);
         return pending;
       },

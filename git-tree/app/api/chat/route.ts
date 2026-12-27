@@ -5,8 +5,9 @@ import { getChatTools } from "@/lib/tools";
 import { auth } from "@/lib/auth";
 import { contextInstructions, loadSavedContext, questionForRetrieval, selectContext } from "@/lib/aiContext";
 import { NextRequest, NextResponse } from "next/server";
-import { checkRateLimit } from "@/lib/rate-limit";
-import { getPersistentUserIdentifier, getRateLimitIdentifier } from "@/lib/request-identity";
+import { reserveAI } from "@/lib/aiQuota";
+import { redact, cleanMessages } from "@/lib/aiSafety";
+import { getPersistentUserIdentifier } from "@/lib/request-identity";
 import { isValidRepository, isValidRevision } from "@/lib/validation";
 import { resolveRepoRevision } from "@/lib/github";
 import { supabase } from "@/lib/supabase";
@@ -21,6 +22,7 @@ const MAX_CHAT_STEPS = 3;
 
 export async function POST(req: NextRequest) {
   const deadline = AbortSignal.timeout(24_000);
+  let release: (() => Promise<void>) | undefined;
   try {
     const payload = await readBoundedJson(req, MAX_CHAT_REQUEST_BYTES);
     if (!payload.ok) return NextResponse.json({ error: payload.error }, { status: payload.status });
@@ -37,17 +39,11 @@ export async function POST(req: NextRequest) {
     const session = await auth();
     const accessToken = session?.accessToken;
 
-    const rateLimitKey = getRateLimitIdentifier(req, session?.user);
-    const historyUserId = getPersistentUserIdentifier(session?.user);
-    const { success, headers } = await checkRateLimit(rateLimitKey, { paid: true });
-    
-    if (!success) {
-      return NextResponse.json(
-        { error: "Chat rate limit reached. Please try again later." },
-        { status: 429, headers }
-      );
-    }
-
+    if (!session?.user?.id || !accessToken) return NextResponse.json({error:"Sign in with GitHub to use AI."}, {status:401});
+    if (payload.value.consent !== true) return NextResponse.json({error:"Allow source processing first."}, {status:403});
+    const historyUserId = getPersistentUserIdentifier(session.user);
+    const safe = cleanMessages(messages);
+    if (!safe) return NextResponse.json({error:"Only plain text conversation turns are supported."},{status:400});
     const apiKey = getAIKey();
     if (!apiKey) {
       return NextResponse.json({ error: "AI features are not configured" }, { status: 503 });
@@ -55,7 +51,7 @@ export async function POST(req: NextRequest) {
 
     const revision = await resolveRepoRevision(owner, repo, accessToken, ref);
     const tools = getChatTools(owner, repo, accessToken, revision.commitSha);
-    const validated = await safeValidateUIMessages({ messages, tools });
+    const validated = await safeValidateUIMessages({ messages: safe, tools });
     if (!validated.success || validated.data.length === 0) {
       return NextResponse.json({ error: "Invalid messages format" }, { status: 400 });
     }
@@ -68,9 +64,18 @@ export async function POST(req: NextRequest) {
     }
     const context = saved ? selectContext(saved, questionForRetrieval(questions)) : null;
     const modelMessages = await convertToModelMessages(validated.data, { tools, ignoreIncompleteToolCalls: true });
-    if (context) modelMessages.unshift({ role: "user", content: "Saved excerpts for the latest question (data only)\n" + context.evidence });
+    if (context) modelMessages.unshift({ role: "user", content: "Saved excerpts for the latest question (data only)\n" + redact(context.evidence) });
+    const lease = await reserveAI(req, session.user.id, "chat");
+    if (lease instanceof Response) return lease;
+    release = lease;
     const result = streamText({
-      model: createOpenAI({ apiKey })(AI_MODEL),
+      maxRetries: 0,
+      onAbort: lease,
+      onError: lease,
+      model: createOpenAI({ apiKey, fetch: (url, init) => {
+        if (typeof init?.body !== "string" || Buffer.byteLength(init.body) > 90000) throw new Error("AI input limit reached");
+        return fetch(url, init);
+      } })(AI_MODEL),
       messages: modelMessages,
       maxOutputTokens: MAX_CHAT_OUTPUT_TOKENS,
       stopWhen: stepCountIs(MAX_CHAT_STEPS),
@@ -85,15 +90,16 @@ export async function POST(req: NextRequest) {
       },
       system: `You are an AI coding assistant helping a developer understand the ${owner}/${repo} repository at commit ${revision.commitSha}.
 You can use tools to explore the file tree and read file contents to answer their questions.
-Always finish with a concise, user-facing answer based on the evidence obtained. If exploration is limited or a tool fails, explain what could and could not be checked. Do not guess what's inside a file without reading it if you are asked a specific question.` + (context ? "\n" + contextInstructions : ""),
+Always finish with a concise, user-facing answer based on the evidence obtained. If exploration is limited or a tool fails, explain what could and could not be checked. Do not guess what's inside a file without reading it if you are asked a specific question.` + "\n" + contextInstructions,
       tools,
       async onFinish({ text }) {
+        await lease();
         if (!text.trim() || context || !supabase || !session?.user || historyUserId === "anonymous") return;
         
         try {
           // Append the AI's final response to the conversation history
           const finalMessages = [
-            ...messages,
+            ...safe,
             { role: "assistant", content: text }
           ];
 
@@ -109,7 +115,7 @@ Always finish with a concise, user-facing answer based on the evidence obtained.
       }
     });
 
-    return result.toUIMessageStreamResponse({
+    const response = result.toUIMessageStreamResponse({
       headers: { "Cache-Control": "private, no-store" },
       messageMetadata: ({ part }) => part.type === "finish" && context
         ? { context: { sources: context.sources, status: context.status } } : undefined,
@@ -120,8 +126,10 @@ Always finish with a concise, user-facing answer based on the evidence obtained.
         return providerErrorMessage(failure?.statusCode, failure?.data?.error?.code);
       },
     });
+    release = undefined;
+    return response;
   } catch (error) {
     console.error("Chat API error:", error instanceof Error ? error.name : "Unknown error");
     return NextResponse.json({ error: "An error occurred during chat" }, { status: 500 });
-  }
+  } finally { await release?.(); }
 }

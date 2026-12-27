@@ -24,11 +24,12 @@ export default function LoginButton() {
   }
 
   return (
-    <button
+    <div className="flex flex-wrap items-center gap-2"><button
       onClick={() => signIn("github")}
       className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-500 focus:outline-none focus:ring-4 focus:ring-indigo-500/25"
     >
       Login with GitHub
     </button>
+    <button type="button" className="text-xs underline" title="Requests GitHub's broad repo permission, including write access" onClick={() => { if (window.confirm("GitHub OAuth requires broad repo access (including write permissions) for private repositories. Continue?")) void signIn("github", undefined, { scope: "read:user repo" }); }}>Private repo login</button></div>
   );
 }

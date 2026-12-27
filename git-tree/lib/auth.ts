@@ -16,7 +16,7 @@ export const { handlers, signIn, signOut } = NextAuth({
   providers: [GitHub({
     clientId: process.env.GITHUB_CLIENT_ID!,
     clientSecret: process.env.GITHUB_CLIENT_SECRET!,
-    authorization: { params: { scope: "read:user repo" } },
+    authorization: { params: { scope: "read:user" } },
   })],
   callbacks: {
     async jwt({ token, account }) {

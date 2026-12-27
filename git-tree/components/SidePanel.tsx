@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useRef } from "react";
+import { chatTransport } from "@/lib/chatTransport";
 import { useChat } from "@ai-sdk/react";
 import { isToolUIPart, type UIMessage } from "ai";
 import { signIn, useSession } from "next-auth/react";
@@ -37,6 +38,7 @@ interface SidePanelProps {
 
 export default function SidePanel({ filePath, owner, repo, revision, contextGeneration, onClose, isOpen }: SidePanelProps) {
   const { data: session } = useSession();
+  const [consent, setConsent] = useState(false);
   const [useContext, setUseContext] = useState(false);
   const [evidence, setEvidence] = useState<Evidence>();
   const [summary, setSummary] = useState("");
@@ -54,8 +56,8 @@ export default function SidePanel({ filePath, owner, repo, revision, contextGene
   // Keep context-derived replies out of ordinary chat history when switched off.
   const chatId = JSON.stringify([owner, repo, revision]);
   type Message = UIMessage<{ context?: Evidence }>;
-  const ordinary = useChat<Message>({ id: chatId });
-  const contextual = useChat<Message>({ id: chatId + "/context/" + contextGeneration });
+  const ordinary = useChat<Message>({ transport: chatTransport<Message>(), id: chatId });
+  const contextual = useChat<Message>({ transport: chatTransport<Message>(), id: chatId + "/context/" + contextGeneration });
   const { messages, sendMessage, regenerate, setMessages, clearError, status, error: chatError } = useContext ? contextual : ordinary;
   
   const chatLoading = status === "streaming" || status === "submitted";
@@ -93,7 +95,7 @@ export default function SidePanel({ filePath, owner, repo, revision, contextGene
 
   // Load summary logic
   useEffect(() => {
-    if (!isOpen || !filePath || activeTab !== "summary") return;
+    if (!consent || !session?.user?.id || !isOpen || !filePath || activeTab !== "summary") return;
     const controller = new AbortController();
     const cacheKey = JSON.stringify([owner, repo, revision, filePath, useContext]);
     async function loadSummary() {
@@ -115,7 +117,7 @@ export default function SidePanel({ filePath, owner, repo, revision, contextGene
         const response = await fetch("/api/summary", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ owner, repo, path: filePath, ref: revision, useContext, cachedVersion: cached?.context?.version }),
+          body: JSON.stringify({ consent, owner, repo, path: filePath, ref: revision, useContext, cachedVersion: cached?.context?.version }),
           signal: controller.signal,
         });
         const data = await response.json();
@@ -143,7 +145,7 @@ export default function SidePanel({ filePath, owner, repo, revision, contextGene
 
     void loadSummary();
     return () => controller.abort();
-  }, [filePath, owner, repo, activeTab, revision, isOpen, useContext, contextGeneration, summaryAttempt]);
+  }, [consent, session?.user?.id, filePath, owner, repo, activeTab, revision, isOpen, useContext, contextGeneration, summaryAttempt]);
 
   if (!isOpen) return null;
 
@@ -187,7 +189,10 @@ export default function SidePanel({ filePath, owner, repo, revision, contextGene
         </label>
         <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">Shares matching saved excerpts with OpenAI for summaries and a separate chat. Drafts stay local.</p>
       </div>}
-      {activeTab === "summary" ? (
+      {!session?.user?.id ? <button className="p-5 underline" onClick={() => signIn("github")}>Sign in with GitHub to use AI</button> : !consent ? <div className="space-y-3 p-5 text-sm">
+        <p>OpenAI will receive your questions and selected repository content, including private code. Saved excerpts are optional. Sensitive values may escape filtering. Check AI answers against the source.</p>
+        <button className="rounded-lg bg-indigo-600 p-3 text-white" onClick={() => setConsent(true)}>Allow AI for this revision</button>
+      </div> : activeTab === "summary" ? (
         <div className="flex-1 overflow-y-auto p-5">
           <h3 className="mb-4 break-all text-sm font-semibold text-slate-800 dark:text-slate-100">{filePath}</h3>
           {loading && <div className="space-y-3"><div className="h-3 w-full animate-pulse rounded bg-slate-200 dark:bg-white/10" /><div className="h-3 w-5/6 animate-pulse rounded bg-slate-200 dark:bg-white/10" /><div className="h-3 w-4/6 animate-pulse rounded bg-slate-200 dark:bg-white/10" /></div>}
