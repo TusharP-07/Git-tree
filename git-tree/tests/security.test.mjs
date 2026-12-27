@@ -48,3 +48,32 @@ test("paid requests fail closed, reserve all scopes and release once",async t=>{
  assert.equal(calls[0][1].length,3);
  await release();await release();assert.equal(calls.length,2);
 });
+
+test("JSON formatting preserves suggestions and original lines",()=>{
+ const {extractRequirements}=load("lib/projectContext.ts");
+ const doc={requirements:["Users must sign in","Orders shall expire"]};
+ const run=text=>extractRequirements([{path:"spec.json",text}]);
+ const compact=run(JSON.stringify(doc)), pretty=run(JSON.stringify(doc,null,2));
+ assert.deepEqual(compact.map(x=>x.text),doc.requirements);
+ assert.deepEqual(pretty.map(x=>x.text),doc.requirements);
+ assert.deepEqual(pretty.map(x=>x.line),[3,4]);
+});
+test("document worker rejects oversized deflated DOCX and large page counts",async()=>{
+ const JSZip=(await import("jszip")).default;
+ const source=ts.transpileModule(read("lib/document.worker.ts"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+ const self={postMessage:msg=>{self.result=msg}};
+ new Function("require","exports","self",source)(()=>({default:JSZip}),{},self);
+ for(const [body,ok] of [["<w:p/>",true],["a".repeat(4200000),false],["<w:lastRenderedPageBreak/>".repeat(101),false]]){
+   const zip=new JSZip();zip.file("word/document.xml",body);
+   await self.onmessage({data:{docx:true,buffer:await zip.generateAsync({type:"arraybuffer",compression:"DEFLATE"})}});
+   assert.equal(self.result.ok,ok);
+ }
+});
+test("history deletion binds the authenticated owner and rejects cross-site requests",async()=>{
+ const calls=[];
+ const {DELETE}=load("app/api/chat/history/route.ts",{"@/lib/auth":{auth:async()=>({user:{id:"alice"}})},"@/lib/supabase":{supabase:{from:()=>({delete:()=>({eq:(...args)=>{calls.push(args);return {error:null}}})})}}});
+ const req=site=>new Request("https://example.org?user_id=bob",{method:"DELETE",headers:{"sec-fetch-site":site,"x-delete-history":"1"}});
+ assert.equal((await DELETE(req("cross-site"))).status,403);
+ assert.equal((await DELETE(req("same-origin"))).status,204);
+ assert.deepEqual(calls,[["user_id","alice"]]);
+});
