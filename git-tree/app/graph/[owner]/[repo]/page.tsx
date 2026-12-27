@@ -37,6 +37,9 @@ interface DependencyResponse {
   totalSourceFiles: number;
   analyzedFiles: number;
   failedFiles: number;
+  unresolved: number;
+  external: number;
+  configsSkipped: number;
   features: Record<string, DependencyFeature>;
 }
 
@@ -114,9 +117,9 @@ function RepositoryWorkspace({ owner, repo, initialRef, selectionLabel, onSelect
         id: `${edge.source}->${edge.target}`, source: edge.source, target: edge.target,
         data: { flow: edge.flow }, type: "smoothstep", animated: false,
       }));
-      const notice = data.treeTruncated || data.analyzedFiles < data.totalSourceFiles
-        ? `Analyzed ${data.analyzedFiles} of ${data.totalSourceFiles} source files. ${data.failedFiles ? `${data.failedFiles} could not be read. ` : ""}This view may be incomplete.`
-        : "";
+      const notice = data.treeTruncated || data.configsSkipped || data.unresolved || data.analyzedFiles < data.totalSourceFiles
+        ? `Analyzed ${data.analyzedFiles} of ${data.totalSourceFiles} source files. ${data.failedFiles ? `${data.failedFiles} could not be read. ` : ""}This view may be incomplete. ${data.unresolved} unresolved imports and ${data.configsSkipped} skipped configurations.`
+        : `${data.external} likely external imports omitted. Dynamic imports and custom aliases may be missed.`;
       setGraphs(current => ({ ...current, dependency: { nodes, edges, notice } }));
     }).catch(error => {
       if (!controller.signal.aborted) setErrors(current => ({ ...current, dependency: error instanceof Error ? error.message : "Could not map dependencies" }));

@@ -70,14 +70,31 @@ export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, acti
     [nodes]
   );
 
-  const visibleTreeNodes = useMemo(() => {
-    if (!isTreeView) return filteredNodes;
-
-    return filteredNodes.filter((node) => {
-      const ancestors = node.id.split("/").slice(0, -1);
-      return ancestors.every((_, index) => expandedFolders.has(ancestors.slice(0, index + 1).join("/")));
-    });
-  }, [filteredNodes, expandedFolders, isTreeView]);
+  const [page, setPage] = useState(0);
+  const children = useMemo(() => {
+    const map = new Map<string, typeof nodes>();
+    if (isTreeView) for (const node of filteredNodes) {
+      const parent = node.id.substring(0,node.id.lastIndexOf("/"));
+      if (!map.has(parent)) map.set(parent,[]);
+      map.get(parent)!.push(node);
+    }
+    return map;
+  }, [filteredNodes,isTreeView]);
+  const pageSize = 350;
+  const { visibleTreeNodes, more, current } = useMemo(() => {
+    if (!isTreeView) return {visibleTreeNodes:filteredNodes, more:false, current:0};
+    const stack = [...(children.get("") ?? [])].reverse();
+    const visible: typeof nodes = [];
+    while (stack.length && visible.length <= (page+1)*pageSize) {
+      const node = stack.pop()!;
+      visible.push(node);
+      if (!expandedFolders.has(node.id)) continue;
+      const items = children.get(node.id) ?? [];
+      for (let i=items.length-1; i>=0; i--) stack.push(items[i]);
+    }
+    const current = Math.min(page, Math.max(0,Math.ceil(visible.length/pageSize)-1));
+    return {visibleTreeNodes:visible.slice(current*pageSize,(current+1)*pageSize), current, more:visible.length>(current+1)*pageSize};
+  }, [children,expandedFolders,filteredNodes,isTreeView,page]);
 
   const visibleTreeNodeIds = useMemo(() => new Set(visibleTreeNodes.map((node) => node.id)), [visibleTreeNodes]);
 
@@ -141,8 +158,9 @@ export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, acti
   );
 
   const expandAll = useCallback(() => setExpandedFolders(new Set(folderIds)), [folderIds]);
-  const collapseAll = useCallback(() => setExpandedFolders(new Set()), []);
+  const collapseAll = useCallback(() => { setPage(0); setExpandedFolders(new Set()); }, []);
   const toggleExtension = useCallback((extension: string) => {
+    setPage(0);
     setHiddenExtensions((current) => {
       const next = new Set(current);
       if (next.has(extension)) next.delete(extension);
@@ -169,7 +187,7 @@ export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, acti
 
   return (
     <div className="graph-surface h-full w-full overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl shadow-slate-950/5 dark:border-white/10 dark:bg-[#11172a] dark:shadow-black/30 [&_.react-flow__node.selected]:outline-2 [&_.react-flow__node.selected]:outline-indigo-600">
-      <div className="absolute left-4 top-4 z-10 max-w-[calc(100%-2rem)] rounded-xl border border-slate-200 bg-white/95 px-3 py-2 shadow-lg backdrop-blur dark:border-white/10 dark:bg-slate-900/95">
+      <div className="absolute left-4 top-4 z-10 max-h-[45%] overflow-y-auto max-w-[calc(100%-2rem)] rounded-xl border border-slate-200 bg-white/95 px-3 py-2 shadow-lg backdrop-blur dark:border-white/10 dark:bg-slate-900/95">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
           <div>
             <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">{isTreeView ? "Folder-first view" : "Dependency view"}</p>
@@ -178,6 +196,11 @@ export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, acti
                 ? `Click a folder to show or hide its contents · ${visibleTreeNodes.length} of ${filteredNodes.length} filtered items visible`
                 : `${filteredNodes.length} files · ${displayedEdges.length} detected imports`}
             </p>
+            {(current>0 || more) && <div className="flex gap-3 text-xs">
+              <button disabled={!current} onClick={()=>setPage(current-1)}>Previous</button>
+              <span role="status">Partial tree · Page {current+1}</span>
+              <button disabled={!more} onClick={()=>setPage(current+1)}>Next</button>
+            </div>}
             {!isTreeView && <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
               Arrows point from the importing file to its dependency. Click an arrow for details.
             </p>}

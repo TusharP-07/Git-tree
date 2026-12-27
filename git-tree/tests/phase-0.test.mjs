@@ -196,3 +196,18 @@ test("guest quota preserves history, reports reset and isolates authenticated re
   assert.equal(hits, 3);
   assert.equal(githubLimitResponse(new Error("Forbidden")), null);
 });
+
+test("nested config aliases and relative imports resolve to a single module",()=>{
+  const {extractImports,resolveImportPath,parseConfig}=load("lib/parseImports.ts");
+  const cfg=parseConfig("packages/ui/tsconfig.json", '{"compilerOptions":{"baseUrl":"src","paths":{"@/*":["*"]}}}');
+  const target="packages/ui/src/lib/view/index.tsx";
+  const resolve=spec=>resolveImportPath("packages/ui/src/page.ts",spec,new Set([target]),false,[cfg]);
+  const imports=extractImports('// require("fake")\nimport "@/lib/view"; export * from "./lib/view"; import("react");',"ts");
+  assert.deepEqual(imports.map(resolve),[target,target,null]);
+  assert.equal(resolveImportPath("pkg/sub/x.py","..api",new Set(["pkg/api.py"]),true),"pkg/api.py");
+});
+test("tree retains nodes below the fourth level",()=>{
+  const {buildTreeGraph}=load("lib/buildTree.ts");
+  const items=["a","a/b","a/b/c","a/b/c/d","a/b/c/d/e","a/b/c/d/e/file.ts"].map(path=>({type:path.endsWith(".ts")?"blob":"tree",path}));
+  assert.equal(buildTreeGraph(items).edges.length,5);
+});

@@ -29,7 +29,7 @@ function getExtension(path: string): string {
 
 export function buildTreeGraph(
   items: GitTreeItem[],
-  maxDepth: number = 4
+  maxDepth: number = Infinity
 ): { nodes: Node<FileNodeData>[]; edges: Edge[] } {
   const nodes: Node<FileNodeData>[] = [];
   const edges: Edge[] = [];
