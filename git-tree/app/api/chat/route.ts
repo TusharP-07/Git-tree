@@ -95,23 +95,16 @@ Always finish with a concise, user-facing answer based on the evidence obtained.
       tools,
       async onFinish({ text }) {
         await lease();
-        if (!text.trim() || context || !supabase || !session?.user || historyUserId === "anonymous") return;
+        if (payload.value.saveHistory !== true || !text.trim() || context || !supabase || !session?.user || historyUserId === "anonymous") return;
         
         try {
-          // Append the AI's final response to the conversation history
-          const finalMessages = [
-            ...safe,
-            { role: "assistant", content: text }
-          ];
-
-          await supabase.from("chat_history").insert({
-            owner,
-            repo,
-            user_id: historyUserId,
-            messages: finalMessages
+          const {error} = await supabase.from("chat_history").insert({
+            owner, repo, user_id: historyUserId, commit_sha: revision.commitSha,
+            messages: [{role:"user",content:questions.at(-1)}, {role:"assistant",content:redact(text)}],
           });
-        } catch (dbError) {
-          console.error("Failed to save chat history:", dbError);
+          if (error) console.warn("Chat turn could not be saved");
+        } catch {
+          console.warn("Chat storage unavailable");
         }
       }
     });

@@ -109,7 +109,7 @@ function setup(t, streamMode = "text") {
     return state.allowed ? Response.json({ id: 31 }) : new Response(null, { status: 403 });
   });
   const db = { from(table) {
-    if (table === "chat_history") return { insert: row => state.history.push(row) };
+    if (table === "chat_history") return { insert: row => {state.history.push(row);return {error:null}} };
     assert.equal(table, "project_context");
     return { select() { return this; }, match(scope) { state.scopes.push(scope); return this; },
       maybeSingle: async () => ({ data: { documents: state.documents, version: "v1" } }) };
@@ -154,7 +154,7 @@ function setup(t, streamMode = "text") {
   const summary = load("app/api/summary/route.ts", mocks);
   const chat = load("app/api/chat/route.ts", mocks);
   const request = (useContext, extra = {}) => new Request("http://localhost/api", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
-    consent: true, ...extra,
+    consent: true, saveHistory:true, ...extra,
     owner: "org", repo: "repo", path: "refund.ts", user_id: "mallory", repository_id: 666, useContext,
     messages: [{ id: "1", role: "user", parts: [{ type: "text", text: "Explain refunds" }] }],
   }) });

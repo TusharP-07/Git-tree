@@ -38,6 +38,14 @@ interface SidePanelProps {
 
 export default function SidePanel({ filePath, owner, repo, revision, contextGeneration, onClose, isOpen }: SidePanelProps) {
   const { data: session } = useSession();
+  const [saveHistory,setSaveHistory] = useState(false);
+  const [historyStatus,setHistoryStatus] = useState("");
+  async function deleteHistory() {
+    if (!window.confirm("Delete all your saved chat history across repositories?")) return;
+    const response = await fetch("/api/chat/history",{method:"DELETE",headers:{"x-delete-history":"1"}}).catch(()=>null);
+    setHistoryStatus(response?.ok ? "Saved history deleted." : "Could not delete saved history.");
+    if (response?.ok) setSaveHistory(false);
+  }
   const [consent, setConsent] = useState(false);
   const [useContext, setUseContext] = useState(false);
   const [evidence, setEvidence] = useState<Evidence>();
@@ -74,12 +82,12 @@ export default function SidePanel({ filePath, owner, repo, revision, contextGene
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (chatLoading || !input.trim()) return;
-    void sendMessage({ text: input.trim() }, { body: { owner, repo, ref: revision, useContext } });
+    void sendMessage({ text: input.trim() }, { body: { owner, repo, ref: revision, useContext, saveHistory } });
     setInput("");
   };
 
   const retryChat = () => {
-    if (!chatLoading) void regenerate({ body: { owner, repo, ref: revision, useContext } });
+    if (!chatLoading) void regenerate({ body: { owner, repo, ref: revision, useContext, saveHistory } });
   };
   const lastMessage = messages.at(-1);
   const incomplete = !chatLoading && lastMessage && (lastMessage.role === "user" || (lastMessage.role === "assistant" && !lastMessage.parts.some(part => part.type === "text" && part.text.trim())));
@@ -188,6 +196,11 @@ export default function SidePanel({ filePath, owner, repo, revision, contextGene
           Use saved project context
         </label>
         <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">Shares matching saved excerpts with OpenAI for summaries and a separate chat. Drafts stay local.</p>
+        <details className="mt-2 text-xs"><summary className="cursor-pointer">Chat privacy</summary>
+          <label className="block py-2"><input type="checkbox" checked={saveHistory} disabled={chatLoading || useContext} onChange={e=>setSaveHistory(e.target.checked)}/> Save new chat turns for 30 days (without project context)</label>
+          <button type="button" disabled={chatLoading} className="underline" onClick={deleteHistory}>Delete all my saved chats</button>
+          <p role="status">{historyStatus}</p>
+        </details>
       </div>}
       {!session?.user?.id ? <button className="p-5 underline" onClick={() => signIn("github")}>Sign in with GitHub to use AI</button> : !consent ? <div className="space-y-3 p-5 text-sm">
         <p>OpenAI will receive your questions and selected repository content, including private code. Saved excerpts are optional. Sensitive values may escape filtering. Check AI answers against the source.</p>
