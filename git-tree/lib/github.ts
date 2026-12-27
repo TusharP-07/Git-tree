@@ -59,25 +59,6 @@ function githubFetchOptions(headers: Record<string, string>, accessToken?: strin
   return { headers, next: { revalidate: PUBLIC_REVALIDATE_SECONDS } };
 }
 
-export function parseGitHubUrl(url: string): { owner: string; repo: string } | null {
-  try {
-    const trimmed = url.trim();
-    const sshMatch = trimmed.match(/^git@github\.com:([^/]+)\/([^/]+?)(?:\.git)?\/?$/);
-    const parsed = sshMatch
-      ? { owner: sshMatch[1], repo: sshMatch[2] }
-      : (() => {
-          const parsedUrl = new URL(trimmed);
-          if (parsedUrl.protocol !== "https:" || parsedUrl.hostname !== "github.com") return null;
-          const segments = parsedUrl.pathname.replace(/\.git$/, "").split("/").filter(Boolean);
-          return segments.length === 2 ? { owner: segments[0], repo: segments[1] } : null;
-        })();
-
-    return parsed && isValidRepository(parsed.owner, parsed.repo) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
 function repositoryUrl(owner: string, repo: string): string {
   if (!isValidRepository(owner, repo)) throw new Error("Invalid repository identifier");
   return `${GITHUB_API}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;

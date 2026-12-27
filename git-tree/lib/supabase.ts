@@ -1,3 +1,4 @@
+import "server-only";
 import { createClient } from "@supabase/supabase-js";
 
 // We use process.env to allow fail-open if the env vars are missing.

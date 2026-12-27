@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { Analytics } from "@vercel/analytics/next";
 import "./globals.css";
 import SessionWrapper from "@/components/SessionWrapper";
 
@@ -13,7 +12,6 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
     <html lang="en" className="font-sans">
       <body className="bg-gray-50 text-gray-900">
         <SessionWrapper>{children}</SessionWrapper>
-        <Analytics />
       </body>
     </html>
   );
