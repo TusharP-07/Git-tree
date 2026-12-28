@@ -1,15 +1,18 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Pause, Play, Boxes, FileCode2, Layers3, Route, RotateCcw } from "lucide-react";
+import { Boxes, FileCode2, Layers3, Route } from "lucide-react";
 import type { Node, Edge } from "reactflow";
 import type { FileNodeData } from "@/types";
 import type { Connection } from "@/lib/featureMap";
 import type { BusinessFocus } from "./BusinessLens";
 import { dependencyFeatureLabels } from "@/lib/dependencyFeatures";
-import { featureExamples, featureGroups, nextLinks, scopeGraph } from "@/lib/explorer";
+import { featureExamples, featureGroups, scopeGraph } from "@/lib/explorer";
 import {
   PAGE,
+  previewPath,
+  flowSummary,
+  roleNames,
   featureDiagram,
   flowDiagram,
   architectureDiagram,
@@ -53,11 +56,11 @@ function Evidence({ link }: { link: Connection }) {
 function explain(link: Connection, role?: string) {
   if (link.http.length) return "The request may reach this handler. Its method and route match.";
   if (!link.calls.length)
-    return "The previous file imports this module or passes its exports on to other files.";
-  if (role === "Storage") return "The previous file calls a helper that appears to handle stored data.";
+    return "The source file imports this module or passes its exports on to other files.";
+  if (role === "Storage") return "The source file calls a helper that appears to handle stored data.";
   if (role === "Middleware") return "This call may check or prepare a request before it continues.";
-  if (role === "Service") return "The previous file asks a service to handle part of the work.";
-  return "The previous file calls a function from this module.";
+  if (role === "Service") return "The source file asks a service to handle part of the work.";
+  return "The source file calls a function from this module.";
 }
 
 type Props = {
@@ -78,16 +81,12 @@ export default function DependencyExplorer({
 }: Props) {
   const [pageSize, setPageSize] = useState(PAGE);
   const [offset, setOffset] = useState(0);
-  const [playing, setPlaying] = useState(false);
   const [selection, setSelection] = useState<Block | Arrow>();
-  const [branch, setBranch] = useState(0);
   useEffect(() => {
     const media = window.matchMedia("(max-width: 640px)");
     const resize = () => {
       setPageSize(media.matches ? 2 : PAGE);
       setOffset(0);
-      setBranch(0);
-      setPlaying(false);
     };
     const frame = requestAnimationFrame(resize);
     media.addEventListener("change", resize);
@@ -97,10 +96,8 @@ export default function DependencyExplorer({
     };
   }, []);
   function reset() {
-    setPlaying(false);
     setSelection(undefined);
     setOffset(0);
-    setBranch(0);
   }
   function switchTo(next: View) {
     reset();
@@ -108,6 +105,7 @@ export default function DependencyExplorer({
   }
   const [view, setView] = useState<View>("Features");
   const [group, setGroup] = useState("all");
+  const [expand, setExpand] = useState(true);
   const [trail, setTrail] = useState<string[]>([]);
   const examples = useMemo(
     () =>
@@ -130,20 +128,22 @@ export default function DependencyExplorer({
   );
   const select = (name: string) => {
     reset();
+    setExpand(true);
     setGroup(name);
     const example = examples.get(name);
     setTrail(example ? [example.source] : []);
   };
-  const trace = (path: string[]) => {
+  const trace = (path: string[], expandPath = true) => {
+    setExpand(expandPath);
     setTrail(path);
     switchTo("Flow");
   };
-  const path = useMemo(() => (trail.length ? trail : scope.starts.slice(0, 1)), [trail, scope]);
+  const path = useMemo(
+    () => (expand ? previewPath(scope, trail.length ? trail : scope.starts.slice(0, 1)) : trail),
+    [trail, scope, expand],
+  );
   const visible = businessOpen ? "Files" : view;
   const selected = groups.find((g) => g.name === group);
-  const current = path.at(-1);
-  const choices = useMemo(() => nextLinks(scope, path), [scope, path]);
-  const next = choices[branch];
   const model = useMemo(() => {
     if (visible === "Files") return null;
     if (visible === "Architecture" || (visible === "Features" && group !== "all" && !selected))
@@ -157,11 +157,11 @@ export default function DependencyExplorer({
       selected ? [selected] : groups,
       offset,
       pageSize,
+      selected ? groups.indexOf(selected) : offset,
     );
   }, [visible, group, selected, scope, path, offset, pageSize, groups, repo, nodes, edges]);
   const diagramKey = JSON.stringify([visible, group, offset, pageSize, path, !!selection]);
   function visit(block: Block) {
-    setPlaying(false);
     if (block.feature) {
       select(block.feature);
       setSelection(block);
@@ -172,31 +172,12 @@ export default function DependencyExplorer({
       return;
     }
     if (block.next) {
-      trace([...path, block.id]);
+      trace([...path, block.id], false);
       return;
     }
-    if (block.step && !block.current) {
-      trace(path.slice(0, block.step));
-      return;
-    }
+
     setSelection(block);
   }
-  useEffect(() => {
-    if (!playing || visible !== "Flow" || !next) return;
-    const timer = setTimeout(() => {
-      const updated = [...path, next.target];
-      setTrail(updated);
-      setBranch(0);
-      setOffset(0);
-      // Stop at forks so the viewer controls the route.
-      if (nextLinks(scope, updated).length !== 1) setPlaying(false);
-    }, 2400);
-    return () => clearTimeout(timer);
-  }, [playing, visible, next, path, scope]);
-  const step =
-    path.length > 1
-      ? scope.outgoing.get(path[path.length - 2])?.find((link) => link.target === current)
-      : undefined;
   const activeSelection = businessOpen ? undefined : selection;
   const fileList = activeSelection && "paths" in activeSelection ? activeSelection.paths : [];
   const evidence = activeSelection && "links" in activeSelection ? activeSelection.links : [];
@@ -293,16 +274,16 @@ export default function DependencyExplorer({
                       : architecture
                         ? "How the layers connect"
                         : visible === "Flow"
-                          ? "Follow a branch"
+                          ? "How does this work?"
                           : selected?.name}
                   </h3>
-                  <p className={muted}>
+                  <p className={muted + " break-all"}>
                     {overview
                       ? "Select a suggested feature to explore its files. Lower nodes show example dependencies."
                       : architecture
-                        ? "Select a layer’s files or an arrow to see the evidence. Roles are estimates."
+                        ? "Select a layer for its files or a connection for evidence. Layer roles are estimates."
                         : visible === "Flow"
-                          ? "This path shows code connections. Actual execution can vary. Playback pauses at new forks."
+                          ? model && flowSummary(model)
                           : "Suggested from names and routes. Select a node to see its files."}
                   </p>
                 </div>
@@ -314,8 +295,6 @@ export default function DependencyExplorer({
                         disabled={!offset}
                         onClick={() => {
                           setSelection(undefined);
-                          setPlaying(false);
-                          setBranch(offset - pageSize);
                           setOffset(offset - pageSize);
                         }}
                       >
@@ -329,8 +308,6 @@ export default function DependencyExplorer({
                         disabled={offset + pageSize >= model.total}
                         onClick={() => {
                           setSelection(undefined);
-                          setPlaying(false);
-                          setBranch(offset + pageSize);
                           setOffset(offset + pageSize);
                         }}
                       >
@@ -345,7 +322,7 @@ export default function DependencyExplorer({
                   )}
                   {visible === "Features" && !overview && (
                     <button className={accent} onClick={() => switchTo("Flow")}>
-                      Follow flow
+                      Explore flow
                     </button>
                   )}
                   {visible === "Flow" && (
@@ -368,10 +345,8 @@ export default function DependencyExplorer({
                     <DiagramCanvas
                       key={diagramKey}
                       model={model}
-                      playing={playing}
                       onBlock={visit}
                       onArrow={(a) => {
-                        setPlaying(false);
                         setSelection(a);
                       }}
                     />
@@ -401,7 +376,7 @@ export default function DependencyExplorer({
                     )}
                     {fileList.map((file) => (
                       <div key={file} className="mt-3 border-t border-slate-200 pt-2 dark:border-white/10">
-                        <div className={muted}>{scope.roles.get(file)}</div>
+                        <div className={muted}>{roleNames[scope.roles.get(file) ?? "Unknown"]}</div>
                         <div className="break-all font-mono text-xs">{file}</div>
                         <div className="mt-2 flex gap-3 text-xs font-semibold text-indigo-700 dark:text-indigo-300">
                           <button onClick={() => trace([file])}>Trace from here</button>
@@ -431,95 +406,42 @@ export default function DependencyExplorer({
                 )}
               </div>
               {visible === "Flow" && (
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 p-3 dark:border-white/10">
-                  <div role="status" className="min-w-0 flex-1 text-xs">
-                    <strong className="break-all">
-                      Step {path.length} · {current}
-                    </strong>
-                    {step && <p>{explain(step, scope.roles.get(step.target))}</p>}
-                    <div>{step ? <Evidence link={step} /> : "Starting point"}</div>
-                    {!next && (
-                      <p>No further links in this selection. Previously visited files are skipped.</p>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {choices.length > 1 && (
-                      <select
-                        className={control + " max-w-44"}
-                        aria-label="Next branch"
-                        value={branch}
-                        onChange={(e) => {
-                          setPlaying(false);
-                          const index = Number(e.target.value);
-                          setBranch(index);
-                          setOffset(Math.floor(index / pageSize) * pageSize);
-                        }}
+                <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 px-4 py-2 text-xs dark:border-white/10">
+                  <strong>Path</strong>
+                  <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto whitespace-nowrap">
+                    {path.map((file, i) => (
+                      <button
+                        key={file}
+                        className="shrink-0 text-indigo-700 hover:underline dark:text-indigo-300"
+                        title={file}
+                        onClick={() => trace(path.slice(0, i + 1), false)}
                       >
-                        {choices.map((link, i) => (
-                          <option key={link.target} value={i}>
-                            {link.target}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                    <button
-                      className={control}
-                      disabled={path.length < 2}
-                      onClick={() => trace(path.slice(0, -1))}
-                    >
-                      Previous
-                    </button>
-                    <button
-                      className={accent + " disabled:opacity-50"}
-                      disabled={!next}
-                      onClick={() => {
-                        setSelection(undefined);
-                        setPlaying(!playing);
-                      }}
-                    >
-                      {playing ? (
-                        <>
-                          <Pause size={14} />
-                          Pause
-                        </>
-                      ) : (
-                        <>
-                          <Play size={14} />
-                          Play
-                        </>
-                      )}
-                    </button>
-                    <button
-                      className={control}
-                      disabled={!next}
-                      onClick={() => trace([...path, next.target])}
-                    >
-                      Next
-                    </button>
-                    <button
-                      className={control + " inline-flex items-center gap-1"}
-                      onClick={() => {
-                        trace([path[0]]);
-                        setPlaying(nextLinks(scope, [path[0]]).length === 1);
-                      }}
-                    >
-                      <RotateCcw size={13} />
-                      Replay
-                    </button>
+                        {i > 0 ? "→ " : ""}
+                        {file.split("/").slice(-2).join("/")}
+                      </button>
+                    ))}
                   </div>
+                  <span role="status">
+                    {model?.total
+                      ? "Choose a destination to continue"
+                      : "No further unvisited links in this scan"}
+                  </span>
                 </div>
               )}
-              <div
-                className={
-                  muted + " flex flex-wrap gap-x-5 border-t border-slate-200 px-4 py-1 dark:border-white/10"
-                }
-              >
-                <span>
-                  Solid · {overview || (selected && visible === "Features") ? "group or import" : "import"}
-                </span>
-                <span>Dashed · possible API match</span>
-                <span>Select a dependency arrow for evidence</span>
-              </div>
+              {!architecture && (
+                <div
+                  className={
+                    muted + " flex flex-wrap gap-x-5 border-t border-slate-200 px-4 py-1 dark:border-white/10"
+                  }
+                >
+                  <span>
+                    Solid · {overview || (selected && visible === "Features") ? "group or import" : "import"}
+                  </span>
+                  <span>Dashed · possible API match</span>
+                  {visible === "Flow" && <span>Runtime order may vary</span>}
+                  <span>Select arrows for evidence</span>
+                </div>
+              )}
             </>
           )}
         </div>

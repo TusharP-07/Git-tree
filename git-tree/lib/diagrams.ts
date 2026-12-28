@@ -10,6 +10,7 @@ export type Block = {
   paths: string[];
   feature?: string;
   step?: number;
+  tint?: number;
   current?: boolean;
   next?: boolean;
 };
@@ -30,6 +31,82 @@ const basename = (path: string) =>
     .join("/");
 const count = (n: number) => n + " " + (n === 1 ? "file" : "files");
 
+export const roleNames: Record<string, string> = {
+  Interface: "User interface",
+  API: "Backend API",
+  Middleware: "Request checks",
+  Service: "Services",
+  Logic: "App logic",
+  Storage: "Data access",
+  Tests: "Tests",
+  Unread: "Unscanned",
+  Unknown: "Other files",
+};
+function readable(name: string) {
+  return name
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/[-_]/g, " ")
+    .trim();
+}
+function fileTitle(path: string, role: string) {
+  const stem = basename(path)
+    .replace(/\.[^.]+$/, "")
+    .replace(/\/(route|index|page)$/, "");
+  const words = readable(stem)
+    .replace(/ DB$/, " data")
+    .replace(/ (Service|Controller|Model)$/, "");
+  return words.charAt(0).toUpperCase() + words.slice(1) || roleNames[role] || basename(path);
+}
+
+function action(name: string) {
+  const words = readable(name);
+  if (
+    !/^(find|fetch|get|store|save|send|notify|load|check|validate|verify|create|delete|update|read|write|generate|parse|process|render|format|build|compare)\b/i.test(
+      words,
+    )
+  )
+    return "Calls " + name + "()";
+  return words.charAt(0).toUpperCase() + words.slice(1).toLowerCase();
+}
+
+export function flowSummary(model: Diagram) {
+  const titles = new Map(model.rows.flatMap((row) => row.blocks.map((b) => [b.id, b.title] as const)));
+  const lead = model.arrows.filter((a) => a.active).at(-1);
+  const branches = model.arrows.filter((a) => !a.active);
+  const describe = (a: Arrow) => {
+    const l = a.links[0],
+      request = l.http[0],
+      call = l.calls[0];
+    const source = titles.get(a.from),
+      target = titles.get(a.to);
+    if (request)
+      return (
+        source +
+        " sends a " +
+        request.method +
+        " request to " +
+        request.path +
+        ". " +
+        target +
+        " appears to handle it."
+      );
+    if (call) return source + " calls " + call.name + "() in " + target + ".";
+    return source + " imports code from " + target + ".";
+  };
+  if (!lead && !branches.length) return "No outgoing connections were found for this file in the scan.";
+  const context = lead ? describe(lead) : "";
+  if (branches.length === 1) return (context + " " + describe(branches[0])).trim();
+  if (!branches.length) return context;
+  return (
+    context +
+    " " +
+    titles.get(branches[0].from) +
+    " has " +
+    model.total +
+    " outgoing paths to explore."
+  ).trim();
+}
+
 function arrow(from: string, to: string, links: Connection[], active = false): Arrow {
   const first = links[0];
   const request = first.http[0];
@@ -41,8 +118,8 @@ function arrow(from: string, to: string, links: Connection[], active = false): A
       : request && !first.imported
         ? request.method + " " + request.path
         : call
-          ? call.name + "()"
-          : "Imports";
+          ? action(call.name)
+          : "Imports code";
   return { from, to, links, label, inferred, active };
 }
 
@@ -54,6 +131,7 @@ export function featureDiagram(
   groups: Groups,
   offset: number,
   limit = PAGE,
+  tintOffset = offset,
 ): Diagram {
   const slice = groups.slice(offset, offset + limit);
   const profiles = new Map(files.map((f) => [f.id, f.data.profile]));
@@ -68,6 +146,7 @@ export function featureDiagram(
     id: "group-" + i,
     title: name,
     feature: name,
+    tint: tintOffset + i,
     role: "Feature",
     subtitle: count(direct + helpers) + " · " + helpers + " supporting",
     paths: files
@@ -117,10 +196,10 @@ export function featureDiagram(
     for (const [from, evidence] of owners) arrows.push(arrow(from, id, evidence));
     return {
       id,
-      title: basename(path),
+      title: fileTitle(path, profiles.get(path)!.role),
       role: profiles.get(path)!.role,
       paths: [path],
-      subtitle: owners.size > 1 ? "Shared by " + owners.size + " features" : "Example dependency",
+      subtitle: owners.size > 1 ? "Shared by " + owners.size + " features" : basename(path),
     };
   });
   return {
@@ -135,10 +214,10 @@ export function flowDiagram(scope: Scope, path: string[], offset: number, limit 
   const arrows: Arrow[] = [];
   const file = (p: string): Block => ({
     id: p,
-    title: basename(p),
+    title: fileTitle(p, scope.roles.get(p)!),
     role: scope.roles.get(p)!,
     paths: [p],
-    subtitle: p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "Repository root",
+    subtitle: basename(p),
   });
   const start = Math.max(0, path.length - 3);
   const rows = path.slice(start).map((p, index) => {
@@ -157,46 +236,35 @@ export function flowDiagram(scope: Scope, path: string[], offset: number, limit 
   return { rows, arrows, total: options.length };
 }
 
-const bands = [
-  ["Interface", "Interface"],
-  ["Server & access", "API", "Middleware"],
-  ["Services & logic", "Service", "Logic"],
-  ["Data", "Storage"],
-  ["Other files", "Tests", "Unread", "Unknown"],
-];
-export function architectureDiagram(scope: Scope): Diagram {
-  const ids = new Map<string, string>();
-  const rows: Diagram["rows"] = [];
-  for (const [title, ...roles] of bands) {
-    const layers = scope.layers.filter((layer) => roles.includes(layer.role));
-    const blocks: Block[] = [];
-    for (const layer of layers) {
-      const limit = Math.floor(4 / layers.length);
-      const pieces = layer.files.length > limit ? [layer.files] : layer.files.map((path) => [path]);
-      for (const paths of pieces) {
-        const id = "layer-" + rows.length + "-" + blocks.length;
-        paths.forEach((p) => ids.set(p, id));
-        blocks.push({
-          id,
-          role: layer.role,
-          title: paths.length > 1 ? count(paths.length) : basename(paths[0]),
-          paths,
-          subtitle:
-            paths.length > 1 ? "Explore group" : paths[0].split("/").slice(-2, -1)[0] || "Repository root",
-        });
-      }
-    }
-    if (blocks.length) rows.push({ title, blocks });
+// Reveal a short chain without guessing a branch or following a cycle.
+export function previewPath(scope: Scope, trail: string[]) {
+  const path = [...trail];
+  for (let i = 0; i < 2; i++) {
+    const choices = nextLinks(scope, path);
+    if (choices.length !== 1) break;
+    path.push(choices[0].target);
   }
-  const groups = new Map<string, Connection[]>();
-  for (const edges of scope.outgoing.values())
-    for (const link of edges) {
-      const key = ids.get(link.source) + "_" + ids.get(link.target);
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key)!.push(link);
-    }
-  const arrows = [...groups.values()].map((links) =>
-    arrow(ids.get(links[0].source)!, ids.get(links[0].target)!, links),
+  return path;
+}
+
+const duties: Record<string, string> = {
+  Interface: "Displays screens and handles user input",
+  API: "Receives requests and prepares responses",
+  Middleware: "Checks or prepares incoming requests",
+  Service: "Connects the app to helper services",
+  Logic: "Implements rules and reusable functions",
+  Storage: "Works with stored records",
+  Tests: "Checks application behaviour",
+  Unread: "Contents unavailable in this scan",
+  Unknown: "Role unclear from the available code",
+};
+export function architectureDiagram(scope: Scope): Diagram {
+  const rows = scope.layers.map(({ role, files }) => ({
+    title: duties[role] ?? duties.Unknown,
+    blocks: [{ id: role, role, title: roleNames[role] ?? role, subtitle: count(files.length), paths: files }],
+  }));
+  const arrows = scope.layers.flatMap((layer) =>
+    layer.pairs.map((pair) => arrow(pair.from, pair.to, pair.links)),
   );
   return { rows, arrows, total: 0 };
 }

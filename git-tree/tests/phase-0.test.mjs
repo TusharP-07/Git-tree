@@ -349,11 +349,37 @@ test("diagrams use actual shared dependencies and keep inferred API evidence sep
   assert.equal(graph.arrows.filter(a=>a.to==="target-0").length,2);
   const extra=file("login/route.ts","API",["Login"]);
   const expanded=featureDiagram("test",[...files,extra],[...links,{...links[2],target:extra.id}],featureGroups(files),0);
-  assert.deepEqual(expanded.rows[2].blocks.map(b=>b.title).sort(),["db","login/route.ts"]);
+  assert.deepEqual(expanded.rows[2].blocks.flatMap(b=>b.paths).sort(),["db","login/route.ts"]);
   const scope=scopeGraph(files,links,"all");
   assert.equal(architectureDiagram(scope).rows.length,3);
   const flow=flowDiagram(scope,["A"],0);
   assert.equal(flow.rows[1].blocks.length,2);
   assert.equal(flow.arrows.find(a=>a.inferred).label,"POST /chat");
   assert.equal(flowDiagram(scope,["A","B"],0).arrows[0].active,true);
+});
+
+test("a flow reveals the lead-in, stops at forks and avoids cycles",()=>{
+  const {scopeGraph}=load("lib/explorer.ts");
+  const {previewPath,architectureDiagram}=load("lib/diagrams.ts");
+  const files=["a","b","c","d","e"].map((id,i)=>({id,data:{profile:{role:i===0?"Interface":i===1?"API":"Service",direct:[],supports:[]}}}));
+  const links=["ab","bc","bd","ca","de"].map(([source,target])=>({source,target,http:[],calls:[],imported:true}));
+  const scope=scopeGraph(files,links,"all");
+  assert.deepEqual(previewPath(scope,["a"]),["a","b"]);
+  assert.deepEqual(previewPath(scope,["a","b","c"]),["a","b","c"]);
+  const {rows,arrows}=architectureDiagram(scope);
+  assert.equal(rows.length,3);
+  assert.equal(rows[2].blocks[0].paths.length,3);
+  assert.equal(arrows.find(a=>a.from==="API").links.length,2);
+  assert.equal(arrows.flatMap(a=>a.links).length,links.length);
+});
+
+test("flow explains a possible request and labels the action without losing call evidence",()=>{
+  const {flowDiagram,flowSummary}=load("lib/diagrams.ts");
+  const {scopeGraph}=load("lib/explorer.ts");
+  const files=["Donate.tsx","payments/route.ts","Users.ts"].map(id=>({id,data:{}}));
+  const links=[{source:files[0].id,target:files[1].id,http:[{method:"POST",path:"/api/payments"}],calls:[],imported:false},{source:files[1].id,target:files[2].id,http:[],calls:[{name:"findUser",line:7}],imported:true}];
+  const model=flowDiagram(scopeGraph(files,links,"all"),files.slice(0,2).map(f=>f.id),0);
+  assert.match(flowSummary(model),/Payments appears to handle it/);
+  assert.equal(model.arrows[1].label,"Find user");
+  assert.equal(model.arrows[1].links[0].calls[0].line,7);
 });
