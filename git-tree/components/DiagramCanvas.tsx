@@ -334,7 +334,7 @@ function Network({ model, onBlock, onArrow }: Actions) {
   const { nodes, edges } = useMemo(() => layout(model), [model]);
   return (
     <ReactFlow
-      style={{ background: "#181818" }}
+      className="bg-white dark:bg-[#11172a]"
       onKeyDownCapture={(event) => {
         if (event.key !== "Enter" || !(event.target instanceof Element)) return;
         const id = event.target.closest(".react-flow__node, .react-flow__edge")?.getAttribute("data-id");
