@@ -501,3 +501,30 @@ test("unmatched requests never become definite callers",()=>{
   assert.deepEqual(simulate(scan,"b","remove").paths,["b"]);
   assert.deepEqual(simulate(scan,"b","endpoint","GET /unknown").possible,[]);
 });
+
+test("architecture reports one real cycle per connected group and excludes possible requests",()=>{
+  const {indexScan}=load("lib/simulation.ts");
+  const {architectureInsights}=load("lib/architectureInsights.ts");
+  const files=[..."abcdefg"].map(id=>({id,data:{}}));
+  const links=["ac","cb","ba","cd","dc","ef","fe","ag","ag","gg","xa"].map(([source,target])=>({source,target,imported:true,http:[]}));
+  links.push({source:"g",target:"a",imported:false,http:[{}]});
+  const result=architectureInsights(indexScan(files,links));
+  assert.equal(result.imports,8);
+  assert.deepEqual(result.cycles.map(c=>c.members),[["a","b","c","d"],["e","f"]]);
+  assert.deepEqual(result.cycles[0].example,["a","c","b","a"]);
+  assert.equal(result.shared[0].file,"c");
+  assert.equal(result.shared[0].affected,3);
+  assert.equal(result.coupled[0].neighbors,3);
+});
+
+test("diamond dependencies count each caller once without reporting a cycle",()=>{
+  const {indexScan}=load("lib/simulation.ts");
+  const {architectureInsights}=load("lib/architectureInsights.ts");
+  const files=[..."abcd"].map(id=>({id,data:{profile:{direct:[id]}}}));
+  const links=["ab","ac","bd","cd"].map(([source,target])=>({source,target,imported:true,http:[]}));
+  const result=architectureInsights(indexScan(files,links));
+  assert.deepEqual(result.cycles,[]);
+  assert.deepEqual(result.shared[0].features,["b","c"]);
+  assert.equal(result.shared[0].affected,3);
+  assert.equal(architectureInsights(indexScan([],[])).imports,0);
+});

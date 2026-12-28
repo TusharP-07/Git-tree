@@ -20,6 +20,7 @@ import {
   type Block,
 } from "@/lib/diagrams";
 import { DecisionMap, Impact } from "./BehaviorPanel";
+import ArchitectureInsights from "./ArchitectureInsights";
 import Simulator from "./Simulator";
 import { indexScan } from "@/lib/simulation";
 import ProjectTour from "./ProjectTour";
@@ -87,6 +88,7 @@ export default function DependencyExplorer({
   businessFocus,
   onNodeClick,
 }: Props) {
+  const [insights, setInsights] = useState(false);
   const [candidate, setCandidate] = useState("");
   const [tour, setTour] = useState(false);
   const [showChecks, setShowChecks] = useState(false);
@@ -107,6 +109,7 @@ export default function DependencyExplorer({
     };
   }, []);
   function reset() {
+    setInsights(false);
     setTour(false);
     setShowChecks(false);
     setSelection(undefined);
@@ -156,6 +159,7 @@ export default function DependencyExplorer({
     [trail, scope, expand],
   );
   const visible = businessOpen ? "Files" : view;
+  const inspecting = visible === "Architecture" && insights;
   const selected = groups.find((g) => g.name === group);
   const model = useMemo(() => {
     if (visible === "Files" || visible === "Simulate") return null;
@@ -238,7 +242,7 @@ export default function DependencyExplorer({
               </button>
             ))}
           </div>
-          {visible !== "Simulate" && <select
+          {visible !== "Simulate" && !inspecting && <select
             className={control + " max-w-full"}
             aria-label="Filter every view by feature or role"
             value={group}
@@ -276,7 +280,20 @@ export default function DependencyExplorer({
           onSelect={setCandidate} onFile={onNodeClick} onRequirements={onRequirements} />
         </div>
       )}
-      {visible === "Simulate" ? null : visible === "Files" ? (
+      {visible === "Simulate" ? null : inspecting ? (
+        <div className={card + " flex min-h-0 flex-1 flex-col overflow-hidden"}>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-2 dark:border-white/10">
+            <div>
+              <h3 className="font-semibold">Architecture insights</h3>
+              <p className={muted}>Review dependencies across the full scan. Runtime speed is unknown.</p>
+            </div>
+            <button className={control} onClick={() => setInsights(false)}>Back to layers</button>
+          </div>
+          <div className="min-h-0 flex-1 bg-slate-50 dark:bg-[#0c1426]">
+            <ArchitectureInsights scan={scan} onSimulate={simulateFile} onFile={onNodeClick} />
+          </div>
+        </div>
+      ) : visible === "Files" ? (
         <div className="relative min-h-0 flex-1">
           <GraphCanvas
             nodes={nodes}
@@ -324,6 +341,11 @@ export default function DependencyExplorer({
                     <button className={touring ? control : accent} aria-pressed={touring}
                       onClick={() => { setSelection(undefined); setTour(value => !value); }}>
                       {touring ? "Back to map" : "Project tour"}
+                    </button>
+                  )}
+                  {visible === "Architecture" && (
+                    <button className={accent} onClick={() => { setSelection(undefined); setInsights(true); }}>
+                      Architecture insights
                     </button>
                   )}
                   {canPage && (
