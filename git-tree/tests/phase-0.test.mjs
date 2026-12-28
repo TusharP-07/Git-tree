@@ -327,3 +327,12 @@ test("flow prioritizes requests, permits alternative branches and stops before c
   assert.deepEqual(nextLinks(scope,["isolated"]),[]);
   assert.deepEqual(scopeGraph([],[],"all").layers,[]);
 });
+test("a shared screen shows the right example for each feature",()=>{
+  const {featureExamples}=load("lib/explorer.ts");
+  const file=(id,...direct)=>({id,data:{profile:{direct,supports:[]}}});
+  const files=[file("ui","Summaries","Chat"),file("summary","Summaries"),file("chat","Chat")];
+  const links=["chat","summary"].map(target=>({source:"ui",target,http:[{}],calls:[]}));
+  const examples=featureExamples(files,links);
+  assert.equal(examples.get("Summaries").target,"summary");
+  assert.equal(examples.get("Chat").target,"chat");
+});

@@ -7,7 +7,7 @@ import type { FileNodeData } from "@/types";
 import type { Connection } from "@/lib/featureMap";
 import type { BusinessFocus } from "./BusinessLens";
 import { dependencyFeatureLabels } from "@/lib/dependencyFeatures";
-import { featureGroups, nextLinks, scopeGraph, type Scope } from "@/lib/explorer";
+import { featureExamples, featureGroups, nextLinks, scopeGraph, type Scope } from "@/lib/explorer";
 import GraphCanvas from "./GraphCanvas";
 
 const views = [
@@ -202,12 +202,12 @@ function Architecture({ scope, trace }: { scope: Scope; trace: (path: string[]) 
               ))}
             </details>
           </div>
-          <div className="space-y-2">
+          <div className="space-y-2 border-l-2 border-indigo-200 pl-3 dark:border-indigo-400/40">
             {!layer.pairs.length && <p className={muted}>No outgoing links detected here.</p>}
             {layer.pairs.map((pair) => (
               <details key={pair.to} className="rounded-lg bg-slate-50 px-3 py-2 dark:bg-black/20">
                 <summary className="cursor-pointer text-xs">
-                  <span className="ml-1 inline-flex items-center gap-2">
+                  <span className="ml-1 inline-flex flex-wrap items-center gap-2">
                     <ArrowRight size={16} />
                     <Role name={pair.to} /> · {pair.links.length} {pair.links.length === 1 ? "link" : "links"}
                   </span>
@@ -251,6 +251,14 @@ export default function DependencyExplorer({
   const [view, setView] = useState<View>("Features");
   const [group, setGroup] = useState("all");
   const [trail, setTrail] = useState<string[]>([]);
+  const examples = useMemo(
+    () =>
+      featureExamples(
+        nodes,
+        edges.map((e) => e.data.connection),
+      ),
+    [nodes, edges],
+  );
   const groups = useMemo(() => featureGroups(nodes), [nodes]);
   const roles = useMemo(() => [...new Set(nodes.flatMap((n) => n.data.profile?.role ?? []))].sort(), [nodes]);
   const scope = useMemo(
@@ -264,7 +272,8 @@ export default function DependencyExplorer({
   );
   const select = (name: string) => {
     setGroup(name);
-    setTrail([]);
+    const example = examples.get(name);
+    setTrail(example ? [example.source] : []);
   };
   const trace = (path: string[]) => {
     setTrail(path);
@@ -272,6 +281,7 @@ export default function DependencyExplorer({
   };
   const path = trail.length ? trail : scope.starts.slice(0, 1);
   const visible = businessOpen ? "Files" : view;
+  const example = examples.get(group);
   const selected = groups.find((g) => g.name === group);
   return (
     <section
@@ -383,6 +393,20 @@ export default function DependencyExplorer({
                           </button>
                         </div>
                       </div>
+                      {example && (
+                        <button
+                          type="button"
+                          className="mt-3 block w-full rounded-lg bg-slate-50 p-3 text-left hover:underline dark:bg-black/20"
+                          onClick={() => {
+                            trace([example.source, example.target]);
+                          }}
+                        >
+                          <span className="block break-all font-mono text-xs">
+                            {example.source} → {example.target}
+                          </span>
+                          <Evidence link={example} /> · Explore this link
+                        </button>
+                      )}
                       <div className="mt-3 flex flex-wrap gap-4">
                         {scope.layers.map((layer) => {
                           const count = layer.files.filter((file) => scope.matched.has(file)).length;
@@ -426,7 +450,7 @@ export default function DependencyExplorer({
                         }}
                         className={
                           card +
-                          " p-4 text-left hover:border-indigo-400 aria-pressed:ring-2 aria-pressed:ring-indigo-500"
+                          " min-w-0 p-4 text-left hover:border-indigo-400 aria-pressed:ring-2 aria-pressed:ring-indigo-500"
                         }
                       >
                         <span className="flex items-center justify-between gap-2 font-semibold">
@@ -435,6 +459,16 @@ export default function DependencyExplorer({
                         </span>
                         <span className={muted}>
                           {g.direct} directly matched · {g.helpers} {g.helpers === 1 ? "helper" : "helpers"}
+                        </span>
+                        <span className="mt-3 block truncate font-mono text-[11px] text-slate-500 dark:text-slate-300">
+                          {examples.has(g.name) ? (
+                            <>
+                              {examples.get(g.name)?.source.split("/").pop()} →{" "}
+                              {examples.get(g.name)?.target.split("/").pop()}
+                            </>
+                          ) : (
+                            "No internal link confirmed"
+                          )}
                         </span>
                         <span className="mt-3 flex h-1.5 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
                           <span

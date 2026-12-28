@@ -28,6 +28,28 @@ export function featureGroups(files: Entry[]) {
   return [...groups.values()].sort((a, b) => b.direct - a.direct || a.name.localeCompare(b.name));
 }
 
+// Pick at most one example per feature. Both endpoints must belong to it.
+// A panel can call several APIs, so prefer the route that also names the feature.
+export function featureExamples(files: Entry[], links: Connection[]) {
+  const profiles = new Map(files.map((f) => [f.id, f.data.profile]));
+  const examples = new Map<string, Connection>();
+  const score = (link: Connection, name: string) => {
+    const target = profiles.get(link.target);
+    return (target?.direct.includes(name) ? 4 : 0) + (link.http.length ? 3 : link.calls.length ? 2 : 1);
+  };
+  for (const link of links) {
+    const source = profiles.get(link.source),
+      target = profiles.get(link.target);
+    if (!source || !target) continue;
+    for (const name of source.direct) {
+      if (!target.direct.includes(name) && !target.supports.includes(name)) continue;
+      const previous = examples.get(name);
+      if (!previous || score(link, name) > score(previous, name)) examples.set(name, link);
+    }
+  }
+  return examples;
+}
+
 export function scopeGraph(files: Entry[], links: Connection[], group: string) {
   const roles = new Map(files.map((f) => [f.id, f.data.profile?.role ?? "Unknown"]));
   const matched = new Set(files.filter((file) => matchesGroup(file, group)).map((file) => file.id));
