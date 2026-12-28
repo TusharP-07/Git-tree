@@ -14,7 +14,9 @@ import { Maximize2, Move, RotateCcw, SlidersHorizontal, ZoomIn, ZoomOut } from "
 import FileNode from "./FileNode";
 import type { FileNodeData } from "@/types";
 import { layoutGraph, layoutTree } from "@/lib/layoutGraph";
-import { dependencyFeatureLabels, type DependencyFeature } from "@/lib/dependencyFeatures";
+import { ConnectionDetails, relationshipLabel } from "./ConnectionDetails";
+import { dependencyFeatureLabels } from "@/lib/dependencyFeatures";
+import type { Connection } from "@/lib/featureMap";
 import type { BusinessFocus } from "./BusinessLens";
 
 interface GraphCanvasProps {
@@ -22,8 +24,8 @@ interface GraphCanvasProps {
   edges: Edge[];
   mode: "tree" | "dependency";
   onNodeClick: (path: string) => void;
-  activeFeature?: DependencyFeature | "all";
-  onFeatureChange?: (feature: DependencyFeature | "all") => void;
+  activeFeature?: string;
+  onFeatureChange?: (feature: string) => void;
   businessFocus?: BusinessFocus | null;
 }
 
@@ -33,6 +35,7 @@ export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, acti
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
   const [hiddenExtensions, setHiddenExtensions] = useState<Set<string>>(new Set());
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  const [kind, setKind] = useState("all");
   const flowRef = useRef<ReactFlowInstance | null>(null);
   const isTreeView = mode === "tree";
 
@@ -41,8 +44,29 @@ export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, acti
     [nodes]
   );
 
+  const focusedIds = useMemo(() => {
+    if (isTreeView || businessFocus || activeFeature === "all") return null;
+    const matches = new Set(nodes.filter(({data:{profile,feature}}) => {
+      if (!profile) return false;
+      if (activeFeature === "shared") return profile.supports.length > 1;
+      if (activeFeature.startsWith("role:")) return profile.role === activeFeature.slice(5);
+      if (activeFeature.startsWith("signal:")) return feature === activeFeature.slice(7);
+      return profile.direct.includes(activeFeature) || profile.supports.includes(activeFeature);
+    }).map(node=>node.id));
+    return matches;
+  }, [nodes, activeFeature, businessFocus, isTreeView]);
+
   const filteredNodes = useMemo(() => {
-    if (!isTreeView) return businessFocus ? nodes.filter(node => businessFocus.visible.has(node.id)) : activeFeature === "all" ? nodes : nodes.filter((node) => node.data.feature === activeFeature);
+    if (!isTreeView) {
+      if (businessFocus) return nodes.filter(node => businessFocus.visible.has(node.id));
+      if (!focusedIds) return nodes;
+      const visible = new Set(focusedIds);
+      for (const {source,target} of edges) {
+        if (focusedIds.has(source)) visible.add(target);
+        if (focusedIds.has(target)) visible.add(source);
+      }
+      return nodes.filter(node => visible.has(node.id));
+    }
     if (hiddenExtensions.size === 0) return nodes;
 
     const visibleFileIds = nodes
@@ -63,7 +87,7 @@ export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, acti
           ? !hiddenExtensions.has(node.data.extension || "[no extension]")
           : visibleFolderIds.has(node.id)
     );
-  }, [activeFeature, businessFocus, hiddenExtensions, isTreeView, nodes]);
+  }, [focusedIds, edges, businessFocus, hiddenExtensions, isTreeView, nodes]);
 
   const folderIds = useMemo(
     () => nodes.filter((node) => node.data.fileType === "tree").map((node) => node.id),
@@ -99,20 +123,30 @@ export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, acti
   const visibleTreeNodeIds = useMemo(() => new Set(visibleTreeNodes.map((node) => node.id)), [visibleTreeNodes]);
 
   const laidOutGraph = useMemo(() => {
-    const visibleEdges = edges.filter((edge) => visibleTreeNodeIds.has(edge.source) && visibleTreeNodeIds.has(edge.target));
+    const visibleEdges = edges.filter((edge) => {
+      if (!visibleTreeNodeIds.has(edge.source) || !visibleTreeNodeIds.has(edge.target)) return false;
+      if (isTreeView) return true;
+      if (focusedIds && !focusedIds.has(edge.source) && !focusedIds.has(edge.target)) return false;
+      const link: Connection = edge.data.connection;
+      if (businessFocus) return link.imported;
+      if (kind === "requests") return link.http.length > 0;
+      if (kind === "calls") return link.calls.length > 0;
+      return kind !== "imports" || link.imported;
+    });
     return isTreeView ? layoutTree(visibleTreeNodes, visibleEdges) : layoutGraph(visibleTreeNodes, visibleEdges, "TB");
-  }, [edges, visibleTreeNodeIds, visibleTreeNodes, isTreeView]);
+  }, [edges, visibleTreeNodeIds, visibleTreeNodes, isTreeView, businessFocus, kind, focusedIds]);
 
   const displayedNodes = useMemo(
     () => laidOutGraph.nodes.map((node) => ({
       ...node,
+      style: focusedIds && !focusedIds.has(node.id) ? {opacity:0.55} : undefined,
       data: {
         ...node.data,
         expanded: isTreeView && expandedFolders.has(node.id),
         ...(businessFocus?.direct.has(node.id) ? { businessMatch: true } : {}),
       },
     })),
-    [expandedFolders, isTreeView, laidOutGraph.nodes, businessFocus]
+    [expandedFolders, isTreeView, laidOutGraph.nodes, businessFocus, focusedIds]
   );
 
   // React Flow owns live positions. Replace them only when the layout changes.
@@ -121,10 +155,10 @@ export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, acti
   }, [displayedNodes]);
 
   useEffect(() => {
-    if (!businessFocus) return;
+    if (isTreeView) return;
     const frame = requestAnimationFrame(() => flowRef.current?.fitView({ padding: 0.3, duration: 200 }));
     return () => cancelAnimationFrame(frame);
-  }, [businessFocus]);
+  }, [businessFocus, activeFeature, kind, isTreeView]);
 
   const displayedEdges = useMemo(
     () => laidOutGraph.edges.map((edge) => ({
@@ -132,9 +166,15 @@ export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, acti
       animated: false,
       className: laidOutGraph.edges.length <= 100 ? "animate-edge-in" : undefined,
       ...(isTreeView ? {} : {
-        ariaLabel: `${edge.source} depends on ${edge.target}`,
+        ariaLabel: `${edge.source} → ${edge.target} · ${relationshipLabel(edge.data.connection)}`,
+        label: laidOutGraph.edges.length <= 18 || selectedEdgeId === edge.id ? relationshipLabel(edge.data.connection) : undefined,
+        labelStyle: { fontSize: 10, fill: "#312e81" },
+        labelBgStyle: { fill: "#eef2ff" },
         markerEnd: { type: MarkerType.ArrowClosed, color: "#94a3b8" },
-        style: edge.id === selectedEdgeId ? { stroke: "#818cf8", strokeWidth: 2 } : undefined,
+        style: {
+          ...(edge.data.connection.http.length && !edge.data.connection.imported ? { strokeDasharray:"6 5", stroke:"#d97706" } : {}),
+          ...(edge.id === selectedEdgeId ? { stroke:"#818cf8", strokeWidth:2.5 } : {}),
+        },
       }),
     })),
     [isTreeView, laidOutGraph.edges, selectedEdgeId]
@@ -179,11 +219,10 @@ export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, acti
 
   const visibleExtensionCount = fileExtensions.filter((extension) => !hiddenExtensions.has(extension)).length;
   const filterKey = Array.from(hiddenExtensions).sort().join(",");
-  const featureOptions = useMemo(
-    () => (Object.keys(dependencyFeatureLabels) as DependencyFeature[])
-      .filter((feature) => nodes.some((node) => node.data.feature === feature)),
-    [nodes]
-  );
+  const {features,roles} = useMemo(() => ({
+    features: [...new Set(nodes.flatMap(node => node.data.profile?.direct ?? []))].sort(),
+    roles: [...new Set(nodes.flatMap(node => node.data.profile?.role ?? []))].sort(),
+  }), [nodes]);
 
   return (
     <div className="graph-surface h-full w-full overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl shadow-slate-950/5 dark:border-white/10 dark:bg-[#11172a] dark:shadow-black/30 [&_.react-flow__node.selected]:outline-2 [&_.react-flow__node.selected]:outline-indigo-600">
@@ -194,7 +233,7 @@ export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, acti
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
               {isTreeView
                 ? `Click a folder to show or hide its contents · ${visibleTreeNodes.length} of ${filteredNodes.length} filtered items visible`
-                : `${filteredNodes.length} files · ${displayedEdges.length} detected imports`}
+                : `${filteredNodes.length} files · ${displayedEdges.length} connections`}
             </p>
             {(current>0 || more) && <div className="flex gap-3 text-xs">
               <button disabled={!current} onClick={()=>setPage(current-1)}>Previous</button>
@@ -202,7 +241,7 @@ export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, acti
               <button disabled={!more} onClick={()=>setPage(current+1)}>Next</button>
             </div>}
             {!isTreeView && <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-              Arrows point from the importing file to its dependency. Click an arrow for details.
+              Solid arrows show imports. Dashed arrows suggest API requests. Select a connection to see why.
             </p>}
           </div>
           {isTreeView && (
@@ -237,12 +276,26 @@ export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, acti
           </details>
         )}
         {!isTreeView && businessFocus && <p className="mt-2 border-t border-slate-200 pt-2 text-[11px] font-medium text-emerald-700 dark:border-white/10 dark:text-emerald-300">Green outline: candidate file · other files: direct import neighbors</p>}
-        {!isTreeView && !businessFocus && featureOptions.length > 0 && onFeatureChange && (
-          <div className="mt-2 flex max-w-full gap-1 overflow-x-auto border-t border-slate-200 pt-2 dark:border-white/10">
-            <button type="button" aria-pressed={activeFeature === "all"} onClick={() => onFeatureChange("all")} className={`shrink-0 rounded-md px-2 py-1 text-[10px] font-semibold ${activeFeature === "all" ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-white/10 dark:text-slate-200"}`}>All files</button>
-            {featureOptions.map((feature) => (
-              <button key={feature} type="button" aria-pressed={activeFeature === feature} onClick={() => onFeatureChange(feature)} className={`shrink-0 rounded-md px-2 py-1 text-[10px] font-semibold ${activeFeature === feature ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-white/10 dark:text-slate-200"}`}>{dependencyFeatureLabels[feature]}</button>
-            ))}
+        {!isTreeView && !businessFocus && onFeatureChange && (
+          <div className="mt-2 flex flex-wrap gap-2 border-t border-slate-200 pt-2 text-xs text-slate-800 dark:border-white/10 dark:text-slate-100 [&_select]:max-w-full [&_select]:rounded-lg [&_select]:bg-slate-100 [&_select]:p-2 dark:[&_select]:bg-slate-800">
+            <select aria-label="Filter by suggested feature or role" value={activeFeature} onChange={e=>{ onFeatureChange(e.target.value); setSelectedEdgeId(null); }}>
+              <option value="all">All files</option>
+              <optgroup label="Suggested features">{features.map(f=><option key={f}>{f}</option>)}</optgroup>
+              <optgroup label="Technical roles">{roles.map(r=><option key={r} value={"role:"+r}>{r}</option>)}</optgroup>
+              <optgroup label="Original keyword filters">{Object.entries(dependencyFeatureLabels).filter(([id])=>nodes.some(n=>n.data.feature===id)).map(([id,label])=><option key={id} value={"signal:"+id}>{label}</option>)}</optgroup>
+              <option value="shared">Shared helpers</option>
+            </select>
+            <select aria-label="Connection type" value={kind} onChange={e=>{setKind(e.target.value); setSelectedEdgeId(null);}}>
+              <option value="all">All connections</option>
+              <option value="imports">Imports</option>
+              <option value="calls">Function calls</option>
+              <option value="requests">API requests</option>
+            </select>
+            <select aria-label="Explore a connection" value={selectedEdge?.id ?? ""} onChange={e=>setSelectedEdgeId(e.target.value || null)} className="w-52">
+              <option value="">Explore a connection</option>
+              {displayedEdges.map(e=><option key={e.id} value={e.id}>{e.ariaLabel}</option>)}
+            </select>
+            {focusedIds && <p className="basis-full text-[11px]" role="status">{focusedIds.size} matching files · Faded files are direct neighbors.</p>}
           </div>
         )}
         <div className="mt-2 flex gap-1 border-t border-slate-200 pt-2 dark:border-white/10">
@@ -257,23 +310,14 @@ export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, acti
       {!isTreeView && displayedEdges.length === 0 && (
         <p role="status" className="pointer-events-none absolute bottom-4 left-4 z-10 max-w-[calc(100%-2rem)] rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-700 dark:bg-slate-900 dark:text-slate-300">
           {filteredNodes.length === 0
-            ? businessFocus ? "No candidate files for this requirement in the analyzed graph." : "No supported source files were found in this view."
-            : "No imports were detected between the files in this view."}
+            ? businessFocus ? "No candidate files for this requirement in the analyzed graph." : "No matching files in this sample. Try All files."
+            : "No matching connections here. Try all files or another connection type."}
         </p>
       )}
-      {!isTreeView && selectedEdge && (
-        <div aria-label="Dependency details" role="region" className="absolute bottom-4 left-4 z-10 w-[calc(100%-2rem)] max-w-sm rounded-xl border border-indigo-400/25 bg-[#11172a]/95 p-3 text-xs text-slate-200 shadow-2xl shadow-black/30 backdrop-blur">
-          <div className="flex items-start justify-between gap-3">
-            <p className="font-semibold text-indigo-300">Detected import</p>
-            <button type="button" onClick={() => setSelectedEdgeId(null)} aria-label="Close dependency details" className="rounded px-1 text-slate-400 hover:bg-white/10 hover:text-white">×</button>
-          </div>
-          <dl className="mt-2 space-y-2 break-all">
-            <div><dt className="text-slate-400">Importing file</dt><dd>{selectedEdge.source}</dd></div>
-            <div><dt className="text-slate-400">Depends on</dt><dd>{selectedEdge.target}</dd></div>
-          </dl>
-          <p className="mt-3 text-slate-400">Runtime payload format is unknown from the import alone.</p>
-        </div>
-      )}
+      {!isTreeView && selectedEdge && <ConnectionDetails edge={selectedEdge.data.connection}
+        source={nodes.find(n=>n.id===selectedEdge.source)?.data.profile}
+        target={nodes.find(n=>n.id===selectedEdge.target)?.data.profile}
+        close={()=>setSelectedEdgeId(null)} />}
       <ReactFlow
         key={`${mode}:${filterKey}:${current}`}
         nodesFocusable={false}
