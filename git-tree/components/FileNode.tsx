@@ -42,6 +42,10 @@ function FileNode({ data }: NodeProps<FileNodeData>) {
           </span>
         )}
       </button>
+      {data.profile && <div className="mt-1 max-w-44 truncate text-[10px] text-slate-500 dark:text-slate-300"
+        title={[...data.profile.direct, ...data.profile.supports].join(", ")}>
+        {data.profile.role}{data.profile.supports.length > 1 ? " · Shared helper" : data.profile.direct.length ? " · " + data.profile.direct.join(", ") : ""}
+      </div>}
       <Handle type="source" position={Position.Bottom} />
     </div>
   );

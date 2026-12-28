@@ -16,7 +16,8 @@ import type { BusinessFocus } from "@/components/BusinessLens";
 import RevisionComparison from "@/components/RevisionComparison";
 import { ListChecks } from "lucide-react";
 import { buildTreeGraph } from "@/lib/buildTree";
-import type { DataFlow, FileNodeData, GitTreeItem } from "@/types";
+import type { FileNodeData, GitTreeItem } from "@/types";
+import type { Connection, Profile } from "@/lib/featureMap";
 import type { DependencyFeature } from "@/lib/dependencyFeatures";
 import { fetchGraphStage } from "@/lib/graphRequests";
 
@@ -32,7 +33,10 @@ interface TreeResponse {
 interface DependencyResponse {
   commitSha: string;
   nodes: string[];
-  edges: { source: string; target: string; flow?: DataFlow }[];
+  connections: Connection[];
+  profiles: Record<string, Profile>;
+  unmatched: number;
+  limitedFiles: number;
   treeTruncated: boolean;
   totalSourceFiles: number;
   analyzedFiles: number;
@@ -87,7 +91,7 @@ function RepositoryWorkspace({ owner, repo, initialRef, after, selectionLabel, o
   const [dependencyAttempt, setDependencyAttempt] = useState(0);
   const [dependencyRequested, setDependencyRequested] = useState(false);
   const [panelActivated, setPanelActivated] = useState(false);
-  const [activeFeature, setActiveFeature] = useState<DependencyFeature | "all">("all");
+  const [activeFeature, setActiveFeature] = useState<string>("all");
   const [businessOpen, setBusinessOpen] = useState(false);
   const [businessFocus, setBusinessFocus] = useState<BusinessFocus | null>(null);
   const dependencyPaths = useMemo(() => graphs.dependency?.nodes.map(node => node.id) ?? [], [graphs.dependency]);
@@ -117,15 +121,17 @@ function RepositoryWorkspace({ owner, repo, initialRef, after, selectionLabel, o
       const nodes: Node<FileNodeData>[] = data.nodes.map(path => {
         const label = path.split("/").pop() || path;
         const extension = label.includes(".") ? label.split(".").pop()! : "";
-        return { id: path, type: "fileNode", position: { x: 0, y: 0 }, data: { label, fullPath: path, fileType: "blob", extension, feature: data.features[path] } };
+        return { id: path, type: "fileNode", position: { x: 0, y: 0 }, data: { label, fullPath: path, fileType: "blob", extension, feature: data.features[path], profile: data.profiles[path] } };
       });
-      const edges: Edge[] = data.edges.map(edge => ({
-        id: `${edge.source}->${edge.target}`, source: edge.source, target: edge.target,
-        data: { flow: edge.flow }, type: "smoothstep", animated: false,
+      const edges: Edge[] = data.connections.map(edge => ({
+        id: JSON.stringify([edge.source,edge.target]), source: edge.source, target: edge.target,
+        data: { connection: edge }, type: "smoothstep", animated: false,
       }));
-      const notice = data.treeTruncated || data.configsSkipped || data.unresolved || data.analyzedFiles < data.totalSourceFiles
+      const coverage = data.treeTruncated || data.configsSkipped || data.unresolved || data.analyzedFiles < data.totalSourceFiles
         ? `Analyzed ${data.analyzedFiles} of ${data.totalSourceFiles} source files. ${data.failedFiles ? `${data.failedFiles} could not be read. ` : ""}This view may be incomplete. ${data.unresolved} unresolved imports and ${data.configsSkipped} skipped configurations.`
         : `${data.external} likely external imports omitted. Dynamic imports and custom aliases may be missed.`;
+      const notice = [coverage, data.unmatched ? `${data.unmatched} requests without a unique handler.` : "",
+        data.limitedFiles ? `${data.limitedFiles} files reached analysis limits.` : ""].filter(Boolean).join(" ");
       setGraphs(current => ({ ...current, dependency: { nodes, edges, notice } }));
     }).catch(error => {
       if (!controller.signal.aborted) setErrors(current => ({ ...current, dependency: error instanceof Error ? error.message : "Could not map dependencies" }));
@@ -187,7 +193,7 @@ function RepositoryWorkspace({ owner, repo, initialRef, after, selectionLabel, o
         {error && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700 dark:border-rose-400/20 dark:bg-rose-500/10 dark:text-rose-200"><p>{error}</p><button type="button" onClick={retryGraph} className="rounded-lg border border-current px-3 py-1.5 font-semibold">Retry</button></div>}
         {graph?.notice && <p className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-300/20 dark:bg-amber-400/10 dark:text-amber-100">{graph.notice}</p>}
         <div className="relative flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
-        {businessOpen && graphs.dependency && <BusinessLens key={contextGeneration} owner={owner} repo={repo} paths={dependencyPaths} edges={graphs.dependency.edges} onFocus={setBusinessFocus} onClose={() => { setBusinessOpen(false); setBusinessFocus(null); }} onFile={handleNodeClick} />}
+        {businessOpen && graphs.dependency && <BusinessLens key={contextGeneration} owner={owner} repo={repo} paths={dependencyPaths} edges={graphs.dependency.edges.filter(edge => edge.data.connection.imported)} onFocus={setBusinessFocus} onClose={() => { setBusinessOpen(false); setBusinessFocus(null); }} onFile={handleNodeClick} />}
         <div className="relative min-h-0 min-w-0 flex-1">
         {(["tree", "dependency"] as const).map(view => {
           const loaded = graphs[view];
