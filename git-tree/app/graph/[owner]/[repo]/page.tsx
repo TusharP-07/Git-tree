@@ -21,6 +21,9 @@ import type { Connection, Profile } from "@/lib/featureMap";
 import type { DependencyFeature } from "@/lib/dependencyFeatures";
 import { fetchGraphStage } from "@/lib/graphRequests";
 
+const DependencyExplorer = dynamic(() => import("@/components/DependencyExplorer"), {
+  loading: () => <LoadingSpinner text="Opening dependency views…" />,
+});
 const SidePanel = dynamic(() => import("@/components/SidePanel"), { loading: () => <div role="status" className="absolute right-5 top-5 z-30 rounded-xl bg-slate-900 p-4 text-sm text-white">Opening assistant…</div> });
 const BusinessLens = dynamic(() => import("@/components/BusinessLens"), { loading: () => <p role="status" className="p-3 text-sm">Opening business view…</p> });
 
@@ -91,7 +94,6 @@ function RepositoryWorkspace({ owner, repo, initialRef, after, selectionLabel, o
   const [dependencyAttempt, setDependencyAttempt] = useState(0);
   const [dependencyRequested, setDependencyRequested] = useState(false);
   const [panelActivated, setPanelActivated] = useState(false);
-  const [activeFeature, setActiveFeature] = useState<string>("all");
   const [businessOpen, setBusinessOpen] = useState(false);
   const [businessFocus, setBusinessFocus] = useState<BusinessFocus | null>(null);
   const dependencyPaths = useMemo(() => graphs.dependency?.nodes.map(node => node.id) ?? [], [graphs.dependency]);
@@ -159,7 +161,7 @@ function RepositoryWorkspace({ owner, repo, initialRef, after, selectionLabel, o
   }, []);
 
   return (
-    <div className="flex h-dvh flex-col bg-slate-50 dark:bg-[#090b14]">
+    <div className="flex h-dvh min-h-[42rem] flex-col bg-slate-50 dark:bg-[#090b14]">
       <Navbar />
       <div className="shrink-0 flex flex-col gap-3 border-b border-slate-200/80 bg-white/60 px-4 py-4 backdrop-blur-xl sm:flex-row sm:items-center sm:justify-between sm:px-6 dark:border-white/10 dark:bg-[#0c1120]/70">
         <div className="min-w-0">
@@ -198,13 +200,13 @@ function RepositoryWorkspace({ owner, repo, initialRef, after, selectionLabel, o
         {(["tree", "dependency"] as const).map(view => {
           const loaded = graphs[view];
           if (!loaded) return null;
-          // Keep each initialized viewport, selection and layout for this revision.
+          // Preserve the tree viewport and explorer selection for this revision.
           return <div key={view} inert={view !== mode}
             className={view === mode ? "relative h-full motion-safe:animate-in motion-safe:fade-in duration-200" : "invisible pointer-events-none absolute inset-0 opacity-0"}>
-            <GraphCanvas nodes={loaded.nodes} edges={loaded.edges} mode={view}
-              activeFeature={view === "dependency" ? activeFeature : "all"}
-              businessFocus={view === "dependency" ? businessFocus : null}
-              onFeatureChange={setActiveFeature} onNodeClick={handleNodeClick} />
+            {view === "tree" ?
+              <GraphCanvas nodes={loaded.nodes} edges={loaded.edges} mode="tree" onNodeClick={handleNodeClick} /> :
+              <DependencyExplorer repo={repo} nodes={loaded.nodes} edges={loaded.edges} businessOpen={businessOpen}
+                businessFocus={businessFocus} onNodeClick={handleNodeClick} />}
           </div>;
         })}
         </div>

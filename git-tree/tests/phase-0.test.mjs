@@ -300,3 +300,98 @@ test("chat history and repository history stay in their own feature groups",()=>
   assert.deepEqual(profiles[path].direct,["Chat","Summaries"]);
   assert.deepEqual(profiles[history].direct,["Revision history"]);
 });
+
+test("explorer keeps feature helpers distinct from adjacent files across views",()=>{
+  const {scopeGraph,featureGroups,matchesGroup}=load("lib/explorer.ts");
+  const file=(id,role,direct=[],supports=[])=>({id,data:{profile:{role,direct,supports},feature:"ai"}});
+  const files=[file("panel","Interface",["Chat","Summary"]),file("api","API",["Summary"]),file("common","Storage",[],["Chat","Summary"]),file("other","API",["Orders"]),file("hidden","Storage")];
+  const edge=(source,target)=>({source,target,http:[],calls:[],imported:true});
+  const scope=scopeGraph(files,[edge("panel","api"),edge("api","common"),edge("other","common"),edge("other","hidden")],"Summary");
+  assert.deepEqual(featureGroups(files)[0],{name:"Summary",direct:2,helpers:1});
+  assert.deepEqual([...scope.matched],["panel","api","common"]);
+  assert.equal(scope.starts[0],"panel");
+  assert.ok(scope.starts.includes("other"));
+  assert.ok(!scope.starts.includes("hidden"));
+  assert.equal(scope.layers.find(x=>x.role==="API").pairs[0].links.length,2);
+  assert.equal(matchesGroup(files[2],"shared"),true);
+  assert.equal(matchesGroup(files[2],"role:Storage"),true);
+  assert.equal(matchesGroup(files[2],"signal:ai"),true);
+});
+test("flow prioritizes requests, permits alternative branches and stops before cycles",()=>{
+  const {scopeGraph,nextLinks}=load("lib/explorer.ts");
+  const files=["a","b","c","isolated"].map(id=>({id,data:{}}));
+  const edge=(source,target,http=[])=>({source,target,http,calls:[]});
+  const scope=scopeGraph(files,[edge("a","b"),edge("a","c",[{}]),edge("c","a"),edge("a","missing")],"all");
+  assert.deepEqual(nextLinks(scope,["a"]).map(e=>e.target),["c","b"]);
+  assert.deepEqual(nextLinks(scope,["a","c"]),[]);
+  assert.deepEqual(nextLinks(scope,["isolated"]),[]);
+  assert.deepEqual(scopeGraph([],[],"all").layers,[]);
+});
+test("a shared screen shows the right example for each feature",()=>{
+  const {featureExamples}=load("lib/explorer.ts");
+  const file=(id,...direct)=>({id,data:{profile:{direct,supports:[]}}});
+  const files=[file("ui","Summaries","Chat"),file("summary","Summaries"),file("chat","Chat")];
+  const links=["chat","summary"].map(target=>({source:"ui",target,http:[{}],calls:[]}));
+  const examples=featureExamples(files,links);
+  assert.equal(examples.get("Summaries").target,"summary");
+  assert.equal(examples.get("Chat").target,"chat");
+});
+
+test("diagrams use actual shared dependencies and keep inferred API evidence separate",()=>{
+  const {scopeGraph,featureGroups}=load("lib/explorer.ts");
+  const {featureDiagram,architectureDiagram,flowDiagram}=load("lib/diagrams.ts");
+  const file=(id,role,direct,supports=[])=>({id,data:{profile:{role,direct,supports}}});
+  const files=[file("A","Interface",["Login"]),file("B","API",["Chat"]),file("db","Storage",[],["Chat","Login"])];
+  const edge=(source,target)=>({source,target,calls:[],http:[],imported:true});
+  const links=[edge("A","db"),edge("B","db"),{...edge("A","B"),http:[{method:"POST",path:"/chat"}],imported:false}];
+  const graph=featureDiagram("test",files,links,featureGroups(files),0);
+  assert.equal(graph.rows[2].blocks.length,1);
+  assert.equal(graph.arrows.filter(a=>a.to==="target-0").length,2);
+  const extra=file("login/route.ts","API",["Login"]);
+  const expanded=featureDiagram("test",[...files,extra],[...links,{...links[2],target:extra.id}],featureGroups(files),0);
+  assert.deepEqual(expanded.rows[2].blocks.flatMap(b=>b.paths).sort(),["db","login/route.ts"]);
+  const scope=scopeGraph(files,links,"all");
+  assert.equal(architectureDiagram(scope).rows.length,3);
+  const flow=flowDiagram(scope,["A"],0);
+  assert.equal(flow.rows[1].blocks.length,2);
+  assert.equal(flow.arrows.find(a=>a.inferred).label,"POST /chat");
+  assert.equal(flowDiagram(scope,["A","B"],0).arrows[0].active,true);
+});
+
+test("a flow reveals the lead-in, stops at forks and avoids cycles",()=>{
+  const {scopeGraph}=load("lib/explorer.ts");
+  const {previewPath,architectureDiagram}=load("lib/diagrams.ts");
+  const files=["a","b","c","d","e"].map((id,i)=>({id,data:{profile:{role:i===0?"Interface":i===1?"API":"Service",direct:[],supports:[]}}}));
+  const links=["ab","bc","bd","ca","de"].map(([source,target])=>({source,target,http:[],calls:[],imported:true}));
+  const scope=scopeGraph(files,links,"all");
+  assert.deepEqual(previewPath(scope,["a"]),["a","b"]);
+  assert.deepEqual(previewPath(scope,["a","b","c"]),["a","b","c"]);
+  const {rows,arrows}=architectureDiagram(scope);
+  assert.equal(rows.length,3);
+  assert.equal(rows[2].blocks[0].paths.length,3);
+  assert.equal(arrows.find(a=>a.from==="API").links.length,2);
+  assert.equal(arrows.flatMap(a=>a.links).length,links.length);
+});
+
+test("flow explains a possible request and labels the action without losing call evidence",()=>{
+  const {flowDiagram,flowSummary}=load("lib/diagrams.ts");
+  const {scopeGraph}=load("lib/explorer.ts");
+  const files=["Donate.tsx","payments/route.ts","Users.ts"].map(id=>({id,data:{}}));
+  const links=[{source:files[0].id,target:files[1].id,http:[{method:"POST",path:"/api/payments"}],calls:[],imported:false},{source:files[1].id,target:files[2].id,http:[],calls:[{name:"findUser",line:7}],imported:true}];
+  const model=flowDiagram(scopeGraph(files,links,"all"),files.slice(0,2).map(f=>f.id),0);
+  assert.match(flowSummary(model),/Payments appears to handle it/);
+  assert.equal(model.arrows[1].label,"Find user");
+  assert.equal(model.arrows[1].links[0].calls[0].line,7);
+});
+
+test("feature layout keeps shared services between their callers and preserves source names",()=>{
+  const {featureGroups}=load("lib/explorer.ts");
+  const {featureDiagram}=load("lib/diagrams.ts");
+  const file=(id,direct,supports=[])=>({id,data:{profile:{role:"Service",direct,supports}}});
+  const files=[file("a",["A"]),file("b",["B"]),file("c",["C"]),file("PaymentService.ts",[],["A","C"]),file("left",[],["A"]),file("right",[],["C"])];
+  const links=[["a","PaymentService.ts"],["c","PaymentService.ts"],["a","left"],["c","right"]].map(([source,target])=>({source,target,calls:[],http:[],imported:true}));
+  const graph=featureDiagram("demo",files,links,featureGroups(files),0);
+  assert.deepEqual(graph.rows[2].blocks.map(b=>b.title),["Left","Payment service","Right"]);
+  assert.equal(graph.rows[2].blocks[1].paths[0],"PaymentService.ts");
+  assert.equal(graph.arrows.filter(a=>a.to===graph.rows[2].blocks[1].id).length,2);
+});

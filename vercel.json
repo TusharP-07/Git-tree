@@ -2,7 +2,8 @@
   "git": {
     "deploymentEnabled": {
       "phase-9-10": false,
-      "phase-8-security-quality": false
+      "phase-8-security-quality": false,
+      "phase-11": false
     }
   }
 }

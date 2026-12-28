@@ -15,7 +15,7 @@ import FileNode from "./FileNode";
 import type { FileNodeData } from "@/types";
 import { layoutGraph, layoutTree } from "@/lib/layoutGraph";
 import { ConnectionDetails, relationshipLabel } from "./ConnectionDetails";
-import { dependencyFeatureLabels } from "@/lib/dependencyFeatures";
+import { matchesGroup } from "@/lib/explorer";
 import type { Connection } from "@/lib/featureMap";
 import type { BusinessFocus } from "./BusinessLens";
 
@@ -25,13 +25,12 @@ interface GraphCanvasProps {
   mode: "tree" | "dependency";
   onNodeClick: (path: string) => void;
   activeFeature?: string;
-  onFeatureChange?: (feature: string) => void;
   businessFocus?: BusinessFocus | null;
 }
 
 const nodeTypes = { fileNode: FileNode };
 
-export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, activeFeature = "all", onFeatureChange, businessFocus }: GraphCanvasProps) {
+export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, activeFeature = "all", businessFocus }: GraphCanvasProps) {
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
   const [hiddenExtensions, setHiddenExtensions] = useState<Set<string>>(new Set());
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
@@ -46,14 +45,7 @@ export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, acti
 
   const focusedIds = useMemo(() => {
     if (isTreeView || businessFocus || activeFeature === "all") return null;
-    const matches = new Set(nodes.filter(({data:{profile,feature}}) => {
-      if (!profile) return false;
-      if (activeFeature === "shared") return profile.supports.length > 1;
-      if (activeFeature.startsWith("role:")) return profile.role === activeFeature.slice(5);
-      if (activeFeature.startsWith("signal:")) return feature === activeFeature.slice(7);
-      return profile.direct.includes(activeFeature) || profile.supports.includes(activeFeature);
-    }).map(node=>node.id));
-    return matches;
+    return new Set(nodes.filter(file => matchesGroup(file,activeFeature)).map(file=>file.id));
   }, [nodes, activeFeature, businessFocus, isTreeView]);
 
   const filteredNodes = useMemo(() => {
@@ -219,11 +211,6 @@ export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, acti
 
   const visibleExtensionCount = fileExtensions.filter((extension) => !hiddenExtensions.has(extension)).length;
   const filterKey = Array.from(hiddenExtensions).sort().join(",");
-  const {features,roles} = useMemo(() => ({
-    features: [...new Set(nodes.flatMap(node => node.data.profile?.direct ?? []))].sort(),
-    roles: [...new Set(nodes.flatMap(node => node.data.profile?.role ?? []))].sort(),
-  }), [nodes]);
-
   return (
     <div className="graph-surface h-full w-full overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl shadow-slate-950/5 dark:border-white/10 dark:bg-[#11172a] dark:shadow-black/30 [&_.react-flow__node.selected]:outline-2 [&_.react-flow__node.selected]:outline-indigo-600">
       <div className="absolute left-4 top-4 z-10 max-sm:max-h-[45%] max-sm:overflow-y-auto max-w-[calc(100%-2rem)] rounded-xl border border-slate-200 bg-white/95 px-3 py-2 shadow-lg backdrop-blur dark:border-white/10 dark:bg-slate-900/95">
@@ -276,15 +263,8 @@ export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, acti
           </details>
         )}
         {!isTreeView && businessFocus && <p className="mt-2 border-t border-slate-200 pt-2 text-[11px] font-medium text-emerald-700 dark:border-white/10 dark:text-emerald-300">Green outline: candidate file · other files: direct import neighbors</p>}
-        {!isTreeView && !businessFocus && onFeatureChange && (
+        {!isTreeView && !businessFocus && (
           <div className="mt-2 flex flex-wrap gap-2 border-t border-slate-200 pt-2 text-xs text-slate-800 dark:border-white/10 dark:text-slate-100 [&_select]:max-w-full [&_select]:rounded-lg [&_select]:bg-slate-100 [&_select]:p-2 dark:[&_select]:bg-slate-800">
-            <select aria-label="Filter by suggested feature or role" value={activeFeature} onChange={e=>{ onFeatureChange(e.target.value); setSelectedEdgeId(null); }}>
-              <option value="all">All files</option>
-              <optgroup label="Suggested features">{features.map(f=><option key={f}>{f}</option>)}</optgroup>
-              <optgroup label="Technical roles">{roles.map(r=><option key={r} value={"role:"+r}>{r}</option>)}</optgroup>
-              <optgroup label="Original keyword filters">{Object.entries(dependencyFeatureLabels).filter(([id])=>nodes.some(n=>n.data.feature===id)).map(([id,label])=><option key={id} value={"signal:"+id}>{label}</option>)}</optgroup>
-              <option value="shared">Shared helpers</option>
-            </select>
             <select aria-label="Connection type" value={kind} onChange={e=>{setKind(e.target.value); setSelectedEdgeId(null);}}>
               <option value="all">All connections</option>
               <option value="imports">Imports</option>
