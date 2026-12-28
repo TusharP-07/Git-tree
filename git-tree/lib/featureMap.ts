@@ -20,7 +20,7 @@ const topics: [RegExp, string][] = [
   [/^certificates?$/, "Certificates"],
   [/^(summary|summaries|summarize)$/, "Summaries"],
   [/^(chat|assistant)$/, "Chat"],
-  [/^(compare|comparison|revisions?|history)$/, "Revision history"],
+  [/^(compare|comparison|revisions?)$/, "Revision history"],
   [/^(deps|dependencies|dependency)$/, "Dependencies"],
   [/^(tree|graph)$/, "Repository browsing"],
   [/^context$/, "Project context"],
@@ -41,6 +41,8 @@ function labels(path: string) {
   const matches = topics
     .filter(([pattern]) => words.some((word) => pattern.test(word)))
     .map(([, label]) => label);
+  // A nested history route belongs to its parent feature (e.g. chat or payments).
+  if (/(?:^|\/)api\/history(?:\/|$)/i.test(path)) matches.push("Revision history");
   // Let unfamiliar projects supply their own names from explicit feature boundaries.
   const segment = path.match(
     /(?:^|\/)(?:features|modules|api)\/(?:v\d+\/)?([a-zA-Z][\w-]{1,35})(?:\/|$)/,
@@ -48,7 +50,7 @@ function labels(path: string) {
   if (
     segment &&
     !topics.some(([pattern]) => pattern.test(segment.toLowerCase())) &&
-    !/^(index|route|routes|common|shared|utils)$/i.test(segment)
+    !/^(index|route|routes|common|shared|utils|history)$/i.test(segment)
   ) {
     const name = segment
       .replace(/[-_]/g, " ")

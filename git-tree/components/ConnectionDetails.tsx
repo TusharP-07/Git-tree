@@ -6,6 +6,22 @@ export function relationshipLabel(edge: Connection) {
   return "Imports";
 }
 
+function explainRequest(method: string) {
+  switch (method) {
+    case "GET":
+      return "The first file asks the server for information.";
+    case "POST":
+      return "The first file submits a request for the server to process.";
+    case "DELETE":
+      return "The first file asks the server to remove something.";
+    case "PATCH":
+    case "PUT":
+      return "The first file asks the server to update a resource.";
+    default:
+      return "The first file sends a request to a server.";
+  }
+}
+
 export function ConnectionDetails({
   edge,
   source,
@@ -37,6 +53,13 @@ export function ConnectionDetails({
         </button>
       </div>
       {shared.length > 0 && <p className="mt-1 text-emerald-300">Suggested features · {shared.join(", ")}</p>}
+      <p className="mt-2">
+        {edge.http.length
+          ? explainRequest(edge.http[0].method)
+          : edge.calls.length
+            ? "The first file uses a function provided by the second file."
+            : "The first file references code, types or exports from the second file."}
+      </p>
       <dl className="my-3 space-y-2 break-all">
         <div>
           <dt className="text-slate-400">From · {source?.role}</dt>

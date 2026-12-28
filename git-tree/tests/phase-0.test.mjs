@@ -289,3 +289,14 @@ test("imported storage client and Axios request identify calls without sending p
   assert.equal(signals.requests[0].method,"POST");
   assert.ok(!JSON.stringify(signals).includes("secret"));
 });
+
+test("chat history and repository history stay in their own feature groups",()=>{
+  const {featureMap}=load("lib/featureMap.ts");
+  const {inspectSource}=load("lib/relationships.ts");
+  const path="git-tree/components/SidePanel.tsx";
+  const signals=inspectSource(path,"fetch('/api/chat/history',{method:'DELETE'}); fetch('/api/summary',{method:'POST'});","tsx");
+  const history="git-tree/app/api/history/route.ts";
+  const {profiles}=featureMap([{path,signals,imports:[]},{path:history,signals:inspectSource(history,"export function GET(){}","ts"),imports:[]}]);
+  assert.deepEqual(profiles[path].direct,["Chat","Summaries"]);
+  assert.deepEqual(profiles[history].direct,["Revision history"]);
+});
