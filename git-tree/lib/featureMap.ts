@@ -1,3 +1,4 @@
+import type { Decision, Transfer } from "./behavior";
 import type { Signals, Site } from "./relationships";
 
 export type Connection = {
@@ -5,9 +6,9 @@ export type Connection = {
   target: string;
   imported: boolean;
   calls: Site[];
-  http: { method: string; path: string; line: number; handlerLine: number }[];
+  http: { transfer?: Transfer; method: string; path: string; line: number; handlerLine: number }[];
 };
-export type Profile = { role: string; direct: string[]; supports: string[] };
+export type Profile = { decisions?: Decision[]; role: string; direct: string[]; supports: string[] };
 type File = { path: string; signals?: Signals; imports: { target: string; calls: Site[] }[] };
 
 const topics: [RegExp, string][] = [
@@ -103,7 +104,7 @@ export function featureMap(files: File[]) {
         handlers.set(key, group);
       }
     }
-    profiles.set(path, { role: kind, direct: [...direct].sort(), supports: [] });
+    profiles.set(path, { ...(active && signals.decisions?.length && { decisions: signals.decisions }), role: kind, direct: [...direct].sort(), supports: [] });
   }
   for (const file of files) {
     for (const { target, calls } of file.imports) {

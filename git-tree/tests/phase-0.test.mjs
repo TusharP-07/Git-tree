@@ -395,3 +395,45 @@ test("feature layout keeps shared services between their callers and preserves s
   assert.equal(graph.rows[2].blocks[1].paths[0],"PaymentService.ts");
   assert.equal(graph.arrows.filter(a=>a.to===graph.rows[2].blocks[1].id).length,2);
 });
+
+test("decision signals preserve negation and omit unknown conditions, payload keys and values",()=>{
+  const {inspectSource}=load("lib/relationships.ts");
+  const {featureMap}=load("lib/featureMap.ts");
+  const inspect=(path,code)=>({path,signals:inspectSource(path,code,"ts"),imports:[]});
+  const ui=inspect("Donate.ts", 'fetch("/api/pay?private=sample",{method:"POST",body:JSON.stringify({privateKey:"sample",amount:33})})');
+  const server=inspect("app/api/pay/route.ts", 'export function POST(){\nif(!session) return Response.json({privateKey:"sample"},{status:401});\nif (response.ok) return; else throw Error("sample");\nif (session && valid) return; }');
+  const result=featureMap([ui,server]);
+  assert.deepEqual(result.profiles[server.path].decisions,[
+    {question:"Is a session present?",yes:"Skip this branch",no:"Return HTTP 401",line:2},
+    {question:"Was the response OK?",yes:"Return early",no:"Throw an error",line:3}
+  ]);
+  assert.deepEqual(result.connections[0].http[0].transfer,{format:"JSON",fields:2});
+  assert.doesNotMatch(JSON.stringify(result),/private|sample|amount|33/);
+});
+
+test("dynamic payloads stay unknown and decision scans are bounded",()=>{
+  const {inspectSource}=load("lib/relationships.ts");
+  const signals=inspectSource("app.ts",'import client from "axios"; client.post("/api/pay",{...secret}); client.get("/api/pay",{headers:{}}); function run(){'+ "if (!user) return;".repeat(12)+"}","ts");
+  assert.equal(signals.decisions.length,8);
+  assert.equal(signals.limited,true);
+  assert.deepEqual(signals.requests[0].transfer,{format:"Object"});
+  assert.equal(signals.requests[1].transfer,undefined);
+});
+
+test("file impact separates reverse imports, second hops, and possible requests",()=>{
+  const {fileImpact}=load("lib/fileImpact.ts");
+  const files=[..."abcdef"].map(id=>({id,data:{profile:{direct:[id]}}}));
+  const links=["ab","bc","cb","cd","fa"].map(([source,target])=>({source,target,imported:true,http:[]}));
+  links.push({source:"e",target:"c",imported:false,http:[{}]});
+  assert.deepEqual(fileImpact("c",files,links),{direct:["b"],indirect:["a"],possible:["e"],features:["a","b","c"]});
+});
+
+test("feature requirements filter existing candidates without widening matches or changing source references",()=>{
+  const {forFeature}=load("lib/businessDependencies.ts");
+  const rule={key:"spec.md:7",line:7,matches:[{path:"donate.ts"},{path:"other.ts"}]};
+  const mapping={requirements:[rule,{key:"spec.md:8",matches:[]}],total:2,truncated:false};
+  const scoped=forFeature(mapping,["donate.ts"]);
+  assert.deepEqual(scoped.requirements,[{key:"spec.md:7",line:7,matches:[{path:"donate.ts"}]}]);
+  assert.equal(rule.matches.length,2);
+  assert.deepEqual(forFeature(mapping,[]).requirements,[]);
+});

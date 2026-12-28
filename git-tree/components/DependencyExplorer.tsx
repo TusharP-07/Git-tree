@@ -19,6 +19,7 @@ import {
   type Arrow,
   type Block,
 } from "@/lib/diagrams";
+import { DecisionMap, Impact } from "./BehaviorPanel";
 import DiagramCanvas from "./DiagramCanvas";
 import GraphCanvas from "./GraphCanvas";
 
@@ -64,6 +65,7 @@ function explain(link: Connection, role?: string) {
 }
 
 type Props = {
+  onRequirements: (name: string, files: string[]) => void;
   repo: string;
   nodes: Node<FileNodeData>[];
   edges: Edge[];
@@ -72,6 +74,7 @@ type Props = {
   onNodeClick: (file: string) => void;
 };
 export default function DependencyExplorer({
+  onRequirements,
   repo,
   nodes,
   edges,
@@ -79,6 +82,7 @@ export default function DependencyExplorer({
   businessFocus,
   onNodeClick,
 }: Props) {
+  const [showChecks, setShowChecks] = useState(false);
   const [pageSize, setPageSize] = useState(PAGE);
   const [offset, setOffset] = useState(0);
   const [selection, setSelection] = useState<Block | Arrow>();
@@ -96,6 +100,7 @@ export default function DependencyExplorer({
     };
   }, []);
   function reset() {
+    setShowChecks(false);
     setSelection(undefined);
     setOffset(0);
   }
@@ -181,7 +186,14 @@ export default function DependencyExplorer({
   const activeSelection = businessOpen ? undefined : selection;
   const fileList = activeSelection && "paths" in activeSelection ? activeSelection.paths : [];
   const evidence = activeSelection && "links" in activeSelection ? activeSelection.links : [];
-  const canPage = model && model.total > pageSize;
+  const links = useMemo(() => edges.map(edge => edge.data.connection as Connection), [edges]);
+  const checks = useMemo(() => {
+    if (visible !== "Flow") return [];
+    const files = new Map(nodes.map(node => [node.id, node.data.profile]));
+    return path.flatMap(file => (files.get(file)?.decisions ?? []).map(check => ({ ...check, file })));
+  }, [nodes, path, visible]);
+  const decisionsOpen = showChecks && checks.length > 0;
+  const canPage = !decisionsOpen && model && model.total > pageSize;
   const overview = visible === "Features" && group === "all" && groups.length > 0;
   const architecture = visible === "Architecture" || (visible === "Features" && !overview && !selected);
   return (
@@ -274,7 +286,7 @@ export default function DependencyExplorer({
                       : architecture
                         ? "How the layers connect"
                         : visible === "Flow"
-                          ? "How does this work?"
+                          ? decisionsOpen ? "What happens at this check?" : "How does this work?"
                           : selected?.name}
                   </h3>
                   <p className={muted + " break-all"}>
@@ -283,7 +295,7 @@ export default function DependencyExplorer({
                       : architecture
                         ? "Select a layer for its files or a connection for evidence. Layer roles are estimates."
                         : visible === "Flow"
-                          ? model && flowSummary(model)
+                          ? decisionsOpen ? "Inferred from simple conditions in the path files." : model && flowSummary(model)
                           : "Suggested from names and routes. Select a node to see its files."}
                   </p>
                 </div>
@@ -315,6 +327,17 @@ export default function DependencyExplorer({
                       </button>
                     </>
                   )}
+                  {selected && <button className={control} onClick={() => onRequirements(selected.name, [...scope.matched])}>
+                    Related requirements
+                  </button>}
+                  {visible === "Flow" && checks.length > 0 && (
+                    <button className={accent} aria-pressed={decisionsOpen} onClick={() => {
+                      setSelection(undefined);
+                      setShowChecks(!decisionsOpen);
+                    }}>
+                      {decisionsOpen ? "Back to flow" : "Decisions (" + checks.length + ")"}
+                    </button>
+                  )}
                   {group !== "all" && (
                     <button className={control} onClick={() => select("all")}>
                       Clear filter
@@ -341,7 +364,7 @@ export default function DependencyExplorer({
               </div>
               <div className="relative flex min-h-0 flex-1 bg-slate-50 dark:bg-[#0c1426]">
                 <div className="relative min-w-0 flex-1">
-                  {model && (
+                  {decisionsOpen ? <DecisionMap checks={checks} onFile={onNodeClick} /> : model && (
                     <DiagramCanvas
                       key={diagramKey}
                       model={model}
@@ -369,6 +392,7 @@ export default function DependencyExplorer({
                         ×
                       </button>
                     </div>
+                    {fileList.length === 1 && <Impact path={fileList[0]} files={nodes} links={links} onFile={onNodeClick} />}
                     {fileList.length > 0 && (
                       <p className={muted + " mt-2"}>
                         Choose a file to trace its connections or read its summary.
@@ -394,6 +418,13 @@ export default function DependencyExplorer({
                         </p>
                         <p>{explain(link, scope.roles.get(link.target))}</p>
                         <Evidence link={link} />
+                        {link.http.map((request, i) => (
+                          <div className="rounded-lg bg-slate-100 p-2 text-xs dark:bg-white/5" key={i}>
+                            <strong className="break-all">{request.method} {request.path}</strong>
+                            <p>{request.transfer ? request.transfer.format + (request.transfer.fields === undefined ? " · field count unknown" : " · " + request.transfer.fields + " top-level fields") : "Body shape unknown"}</p>
+                            <p>Response contents unknown. Values and headers are omitted.</p>
+                          </div>
+                        ))}
                         <button
                           className={control + " block"}
                           onClick={() => trace([link.source, link.target])}
@@ -422,13 +453,13 @@ export default function DependencyExplorer({
                     ))}
                   </div>
                   <span role="status">
-                    {model?.total
+                    {decisionsOpen ? "Choose a file to return to the flow" : model?.total
                       ? "Choose a destination to continue"
                       : "No further unvisited links in this scan"}
                   </span>
                 </div>
               )}
-              {!architecture && (
+              {!architecture && !decisionsOpen && (
                 <div
                   className={
                     muted + " flex flex-wrap gap-x-5 border-t border-slate-200 px-4 py-1 dark:border-white/10"
@@ -438,7 +469,7 @@ export default function DependencyExplorer({
                     Solid · {overview || (selected && visible === "Features") ? "group or import" : "import"}
                   </span>
                   <span>Dashed · possible API match</span>
-                  {visible === "Flow" && <span>Runtime order may vary</span>}
+                  {visible === "Flow" && <span>Runtime order may vary{!checks.length && " · No supported decisions detected in this path"}</span>}
                   <span>Select arrows for evidence</span>
                 </div>
               )}
