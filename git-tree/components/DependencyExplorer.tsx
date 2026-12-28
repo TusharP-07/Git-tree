@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Boxes, FileCode2, Layers3, Route } from "lucide-react";
+import { FlaskConical, Boxes, FileCode2, Layers3, Route } from "lucide-react";
 import type { Node, Edge } from "reactflow";
 import type { FileNodeData } from "@/types";
 import type { Connection } from "@/lib/featureMap";
@@ -20,6 +20,8 @@ import {
   type Block,
 } from "@/lib/diagrams";
 import { DecisionMap, Impact } from "./BehaviorPanel";
+import Simulator from "./Simulator";
+import { indexScan } from "@/lib/simulation";
 import ProjectTour from "./ProjectTour";
 import { featureSummary } from "@/lib/projectTour";
 import DiagramCanvas from "./DiagramCanvas";
@@ -30,6 +32,7 @@ const views = [
   ["Flow", Route],
   ["Architecture", Layers3],
   ["Files", FileCode2],
+  ["Simulate", FlaskConical],
 ] as const;
 type View = (typeof views)[number][0];
 const muted = "text-xs leading-5 text-slate-600 dark:text-slate-400";
@@ -84,6 +87,7 @@ export default function DependencyExplorer({
   businessFocus,
   onNodeClick,
 }: Props) {
+  const [candidate, setCandidate] = useState("");
   const [tour, setTour] = useState(false);
   const [showChecks, setShowChecks] = useState(false);
   const [pageSize, setPageSize] = useState(PAGE);
@@ -154,7 +158,7 @@ export default function DependencyExplorer({
   const visible = businessOpen ? "Files" : view;
   const selected = groups.find((g) => g.name === group);
   const model = useMemo(() => {
-    if (visible === "Files") return null;
+    if (visible === "Files" || visible === "Simulate") return null;
     if (visible === "Architecture" || (visible === "Features" && group !== "all" && !selected))
       return architectureDiagram(scope);
     if (visible === "Flow") return flowDiagram(scope, path, offset, pageSize);
@@ -191,6 +195,11 @@ export default function DependencyExplorer({
   const fileList = activeSelection && "paths" in activeSelection ? activeSelection.paths : [];
   const evidence = activeSelection && "links" in activeSelection ? activeSelection.links : [];
   const links = useMemo(() => edges.map(edge => edge.data.connection as Connection), [edges]);
+  const scan = useMemo(() => indexScan(nodes, links), [nodes, links]);
+  const simulateFile = (file: string) => {
+    setCandidate(file);
+    switchTo("Simulate");
+  };
   const checks = useMemo(() => {
     if (visible !== "Flow") return [];
     const files = new Map(nodes.map(node => [node.id, node.data.profile]));
@@ -211,7 +220,7 @@ export default function DependencyExplorer({
           <div
             role="group"
             aria-label="Explore dependencies"
-            className={card + " flex max-w-full gap-1 overflow-x-auto p-1"}
+            className={card + " flex max-w-full flex-wrap gap-1 p-1"}
           >
             {views.map(([name, Icon]) => (
               <button
@@ -229,7 +238,7 @@ export default function DependencyExplorer({
               </button>
             ))}
           </div>
-          <select
+          {visible !== "Simulate" && <select
             className={control + " max-w-full"}
             aria-label="Filter every view by feature or role"
             value={group}
@@ -258,10 +267,16 @@ export default function DependencyExplorer({
                 ))}
             </optgroup>
             <option value="shared">Shared helpers</option>
-          </select>
+          </select>}
         </div>
       )}
-      {visible === "Files" ? (
+      {view === "Simulate" && (
+        <div hidden={businessOpen} className="min-h-0 flex-1 overflow-auto">
+        <Simulator scan={scan} file={candidate || scope.starts[0] || nodes[0]?.id || ""}
+          onSelect={setCandidate} onFile={onNodeClick} onRequirements={onRequirements} />
+        </div>
+      )}
+      {visible === "Simulate" ? null : visible === "Files" ? (
         <div className="relative min-h-0 flex-1">
           <GraphCanvas
             nodes={nodes}
@@ -406,6 +421,7 @@ export default function DependencyExplorer({
                         ×
                       </button>
                     </div>
+                    {fileList.length === 1 && <button className={accent + " mt-3"} onClick={() => simulateFile(fileList[0])}>Simulate change</button>}
                     {fileList.length === 1 && <Impact path={fileList[0]} files={nodes} links={links} onFile={onNodeClick} />}
                     {fileList.length > 0 && (
                       <p className={muted + " mt-2"}>
