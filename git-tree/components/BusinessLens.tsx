@@ -3,14 +3,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSession } from "next-auth/react";
 import { ListChecks, X, Search } from "lucide-react";
-import { mapBusinessRequirements, businessNeighborhood } from "@/lib/businessDependencies";
+import { forFeature, mapBusinessRequirements, businessNeighborhood } from "@/lib/businessDependencies";
 import { draftKey, readDraft } from "@/lib/contextDraft";
 import { validateDocuments, type ContextDocument } from "@/lib/projectContext";
 
 export type BusinessFocus = ReturnType<typeof businessNeighborhood>;
-type Props = { owner: string; repo: string; paths: string[]; edges: { source: string; target: string }[]; onFocus: (focus: BusinessFocus | null) => void; onClose: () => void; onFile: (path: string) => void };
+type Props = { feature?: { name: string; paths: string[] }; owner: string; repo: string; paths: string[]; edges: { source: string; target: string }[]; onFocus: (focus: BusinessFocus | null) => void; onClose: () => void; onFile: (path: string) => void };
 
-export default function BusinessLens({ owner, repo, paths, edges, onFocus, onClose, onFile }: Props) {
+export default function BusinessLens({ feature, owner, repo, paths, edges, onFocus, onClose, onFile }: Props) {
   const { data } = useSession();
   const signedIn = Boolean(data?.user?.id);
   const [documents, setDocuments] = useState<ContextDocument[]>();
@@ -39,12 +39,16 @@ export default function BusinessLens({ owner, repo, paths, edges, onFocus, onClo
     void load();
     return () => controller.abort();
   }, [owner, repo, signedIn, retry]);
-  const mapping = useMemo(() => documents ? mapBusinessRequirements(documents, paths) : undefined, [documents, paths]);
+  const mapping = useMemo(() => {
+    if (!documents) return;
+    const all = mapBusinessRequirements(documents, paths);
+    return feature ? forFeature(all, feature.paths) : all;
+  }, [documents, paths, feature]);
   const list = useMemo(() => mapping?.requirements.filter(r => `${r.id ?? ""} ${r.text} ${r.path}`.toLowerCase().includes(query.toLowerCase())) ?? [], [mapping, query]);
   const current = mapping?.requirements.find(r => r.key === selected);
   return <aside aria-label="Business requirements" className="flex max-h-[38vh] shrink-0 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white text-slate-800 dark:border-white/10 dark:bg-[#121a2e] dark:text-slate-100 lg:max-h-none lg:w-[22rem]">
     <header className="flex items-start justify-between gap-2 border-b border-slate-200 p-4 dark:border-white/10">
-      <div><h2 className="flex items-center gap-2 text-sm font-semibold"><ListChecks size={18} className="text-indigo-500" />Business requirements</h2><p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{signedIn ? "Saved context · all revisions" : "Local tab draft · not uploaded"}</p></div>
+      <div><h2 className="flex items-center gap-2 text-sm font-semibold"><ListChecks size={18} className="text-indigo-500" />{feature ? feature.name + ' requirements' : 'Business requirements'}</h2><p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{signedIn ? "Saved context · all revisions" : "Local tab draft · not uploaded"}</p></div>
       <button type="button" onClick={onClose} aria-label="Close business requirements" className="rounded-md p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10"><X size={18} /></button>
     </header>
     <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
@@ -52,10 +56,10 @@ export default function BusinessLens({ owner, repo, paths, edges, onFocus, onClo
       {error && <p role="alert" className="text-sm text-rose-600 dark:text-rose-300">{error} <button onClick={() => { setSelected(undefined); onFocus(null); setRetry(v => v + 1); }} className="underline">Retry</button></p>}
       {mapping && <>
         <div className="grid grid-cols-2 gap-2">
-          <div className="rounded-xl bg-slate-100 p-3 dark:bg-white/5"><p className="text-lg font-semibold tabular-nums">{mapping.requirements.length}</p><p className="text-xs text-slate-500 dark:text-slate-400">Requirements reviewed</p></div>
+          <div className="rounded-xl bg-slate-100 p-3 dark:bg-white/5"><p className="text-lg font-semibold tabular-nums">{mapping.requirements.length}</p><p className="text-xs text-slate-500 dark:text-slate-400">{feature ? 'Candidate requirements' : 'Requirements reviewed'}</p></div>
           <div className="rounded-xl bg-emerald-50 p-3 dark:bg-emerald-400/10"><p className="text-lg font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">{mapping.requirements.filter(r => r.matches.length).length}</p><p className="text-xs text-slate-500 dark:text-slate-400">With candidate files</p></div>
         </div>
-        <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">File-name suggestions are not proof of implementation. Select a requirement to see candidate files and one-hop detected imports. {mapping.truncated && `Showing the first ${mapping.requirements.length} of ${mapping.total} requirements.`}</p>
+        <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">File-name suggestions are not proof of implementation. Select a requirement to see candidate files and one-hop detected imports. {mapping.truncated && `Source requirements were sampled before filtering.`}</p>
         {!mapping.requirements.length && <p className="rounded-lg border border-dashed border-slate-300 p-4 text-sm text-slate-500 dark:border-white/15">Add {signedIn ? "and save " : ""}requirements in Project context first. Use wording like “must” or a requirement ID.</p>}
         {mapping.requirements.length > 0 && <>
           <label className="flex items-center gap-2 rounded-lg border border-slate-200 px-2 dark:border-white/15"><Search size={14} className="text-slate-400" /><input aria-label="Search requirements" value={query} onChange={e => { setQuery(e.target.value); setCount(20); }} placeholder="Search requirements" className="min-w-0 flex-1 bg-transparent py-2 text-xs outline-none" /></label>
@@ -70,7 +74,7 @@ export default function BusinessLens({ owner, repo, paths, edges, onFocus, onClo
             </li>)}
           </ul>
           {list.length > count && <button type="button" onClick={() => setCount(n => n + 20)} className="w-full rounded-lg py-2 text-xs font-semibold text-indigo-600 dark:text-indigo-300">Load more requirements</button>}
-          {!list.length && <p className="text-xs text-slate-500">No matching requirements.</p>}
+          {!list.length && <p className="text-xs text-slate-500">{feature ? 'No related requirements found in this sample. Check Project context or open the full Business view.' : 'No matching requirements.'}</p>}
         </>}
       </>}
     </div>

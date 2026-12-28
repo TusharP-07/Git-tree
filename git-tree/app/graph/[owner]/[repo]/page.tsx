@@ -94,6 +94,7 @@ function RepositoryWorkspace({ owner, repo, initialRef, after, selectionLabel, o
   const [dependencyAttempt, setDependencyAttempt] = useState(0);
   const [dependencyRequested, setDependencyRequested] = useState(false);
   const [panelActivated, setPanelActivated] = useState(false);
+  const [businessFeature, setBusinessFeature] = useState<{ name: string; paths: string[] }>();
   const [businessOpen, setBusinessOpen] = useState(false);
   const [businessFocus, setBusinessFocus] = useState<BusinessFocus | null>(null);
   const dependencyPaths = useMemo(() => graphs.dependency?.nodes.map(node => node.id) ?? [], [graphs.dependency]);
@@ -176,7 +177,7 @@ function RepositoryWorkspace({ owner, repo, initialRef, after, selectionLabel, o
           {revision && <a className="text-xs underline" href={"?ref="+revision} target="_blank" rel="noreferrer">Revision link</a>}
           <RevisionComparison key={`comparison:${revision ?? "loading"}`} after={after} owner={owner} repo={repo} revision={revision} />
           <ProjectContext owner={owner} repo={repo} onSaved={() => { setContextGeneration(value => value + 1); setBusinessFocus(null); }} />
-          <button type="button" disabled={!revision} aria-pressed={businessOpen} onClick={() => { selectMode("dependency"); setBusinessOpen(v => !v); setBusinessFocus(null); }} className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium disabled:opacity-50 ${businessOpen ? "border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300" : "border-slate-200 bg-white text-slate-700 dark:border-white/10 dark:bg-[#121a2e] dark:text-slate-200"}`}><ListChecks size={16} />Business view</button>
+          <button type="button" disabled={!revision} aria-pressed={businessOpen} onClick={() => { selectMode("dependency"); setBusinessFeature(undefined); setBusinessOpen(v => !v); setBusinessFocus(null); }} className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium disabled:opacity-50 ${businessOpen ? "border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300" : "border-slate-200 bg-white text-slate-700 dark:border-white/10 dark:bg-[#121a2e] dark:text-slate-200"}`}><ListChecks size={16} />Business view</button>
           <button 
             disabled={!revision}
             onClick={() => {
@@ -195,7 +196,7 @@ function RepositoryWorkspace({ owner, repo, initialRef, after, selectionLabel, o
         {error && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700 dark:border-rose-400/20 dark:bg-rose-500/10 dark:text-rose-200"><p>{error}</p><button type="button" onClick={retryGraph} className="rounded-lg border border-current px-3 py-1.5 font-semibold">Retry</button></div>}
         {graph?.notice && <p className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-300/20 dark:bg-amber-400/10 dark:text-amber-100">{graph.notice}</p>}
         <div className="relative flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
-        {businessOpen && graphs.dependency && <BusinessLens key={contextGeneration} owner={owner} repo={repo} paths={dependencyPaths} edges={graphs.dependency.edges.filter(edge => edge.data.connection.imported)} onFocus={setBusinessFocus} onClose={() => { setBusinessOpen(false); setBusinessFocus(null); }} onFile={handleNodeClick} />}
+        {businessOpen && graphs.dependency && <BusinessLens feature={businessFeature} key={contextGeneration} owner={owner} repo={repo} paths={dependencyPaths} edges={graphs.dependency.edges.filter(edge => edge.data.connection.imported)} onFocus={setBusinessFocus} onClose={() => { setBusinessOpen(false); setBusinessFocus(null); }} onFile={handleNodeClick} />}
         <div className="relative min-h-0 min-w-0 flex-1">
         {(["tree", "dependency"] as const).map(view => {
           const loaded = graphs[view];
@@ -205,7 +206,7 @@ function RepositoryWorkspace({ owner, repo, initialRef, after, selectionLabel, o
             className={view === mode ? "relative h-full motion-safe:animate-in motion-safe:fade-in duration-200" : "invisible pointer-events-none absolute inset-0 opacity-0"}>
             {view === "tree" ?
               <GraphCanvas nodes={loaded.nodes} edges={loaded.edges} mode="tree" onNodeClick={handleNodeClick} /> :
-              <DependencyExplorer repo={repo} nodes={loaded.nodes} edges={loaded.edges} businessOpen={businessOpen}
+              <DependencyExplorer onRequirements={(name, paths) => { setBusinessFocus(null); setBusinessFeature({ name, paths }); setBusinessOpen(true); }} repo={repo} nodes={loaded.nodes} edges={loaded.edges} businessOpen={businessOpen}
                 businessFocus={businessFocus} onNodeClick={handleNodeClick} />}
           </div>;
         })}

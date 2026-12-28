@@ -63,3 +63,13 @@ export function businessNeighborhood(matches: BusinessMatch[], edges: { source: 
   }
   return { direct, visible };
 }
+
+// Filter after matching against the full scan so duplicate filenames stay ambiguous.
+export function forFeature(mapping: BusinessMapping, paths: string[]): BusinessMapping {
+  const allowed = new Set(paths);
+  const requirements = mapping.requirements.flatMap(rule => {
+    const matches = rule.matches.filter(match => allowed.has(match.path));
+    return matches.length ? [{ ...rule, matches }] : [];
+  });
+  return { ...mapping, requirements };
+}

@@ -427,3 +427,13 @@ test("file impact separates reverse imports, second hops, and possible requests"
   links.push({source:"e",target:"c",imported:false,http:[{}]});
   assert.deepEqual(fileImpact("c",files,links),{direct:["b"],indirect:["a"],possible:["e"],features:["a","b","c"]});
 });
+
+test("feature requirements filter existing candidates without widening matches or changing source references",()=>{
+  const {forFeature}=load("lib/businessDependencies.ts");
+  const rule={key:"spec.md:7",line:7,matches:[{path:"donate.ts"},{path:"other.ts"}]};
+  const mapping={requirements:[rule,{key:"spec.md:8",matches:[]}],total:2,truncated:false};
+  const scoped=forFeature(mapping,["donate.ts"]);
+  assert.deepEqual(scoped.requirements,[{key:"spec.md:7",line:7,matches:[{path:"donate.ts"}]}]);
+  assert.equal(rule.matches.length,2);
+  assert.deepEqual(forFeature(mapping,[]).requirements,[]);
+});
