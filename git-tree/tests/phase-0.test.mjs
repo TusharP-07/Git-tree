@@ -336,3 +336,24 @@ test("a shared screen shows the right example for each feature",()=>{
   assert.equal(examples.get("Summaries").target,"summary");
   assert.equal(examples.get("Chat").target,"chat");
 });
+
+test("diagrams use actual shared dependencies and keep inferred API evidence separate",()=>{
+  const {scopeGraph,featureGroups}=load("lib/explorer.ts");
+  const {featureDiagram,architectureDiagram,flowDiagram}=load("lib/diagrams.ts");
+  const file=(id,role,direct,supports=[])=>({id,data:{profile:{role,direct,supports}}});
+  const files=[file("A","Interface",["Login"]),file("B","API",["Chat"]),file("db","Storage",[],["Chat","Login"])];
+  const edge=(source,target)=>({source,target,calls:[],http:[],imported:true});
+  const links=[edge("A","db"),edge("B","db"),{...edge("A","B"),http:[{method:"POST",path:"/chat"}],imported:false}];
+  const graph=featureDiagram("test",files,links,featureGroups(files),0);
+  assert.equal(graph.rows[2].blocks.length,1);
+  assert.equal(graph.arrows.filter(a=>a.to==="target-0").length,2);
+  const extra=file("login/route.ts","API",["Login"]);
+  const expanded=featureDiagram("test",[...files,extra],[...links,{...links[2],target:extra.id}],featureGroups(files),0);
+  assert.deepEqual(expanded.rows[2].blocks.map(b=>b.title).sort(),["db","login/route.ts"]);
+  const scope=scopeGraph(files,links,"all");
+  assert.equal(architectureDiagram(scope).rows.length,3);
+  const flow=flowDiagram(scope,["A"],0);
+  assert.equal(flow.rows[1].blocks.length,2);
+  assert.equal(flow.arrows.find(a=>a.inferred).label,"POST /chat");
+  assert.equal(flowDiagram(scope,["A","B"],0).arrows[0].active,true);
+});
