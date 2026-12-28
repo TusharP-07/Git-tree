@@ -221,3 +221,54 @@ test("transient authenticated GitHub reads retry once and cancelled calls never 
  await assert.rejects(boundedFetch("https://example.org",{signal:AbortSignal.abort()}),{name:"AbortError"});
  assert.equal(n,2);
 });
+
+test("aliases, namespace calls and type-only imports retain source evidence",()=>{
+  const {inspectSource}=load("lib/relationships.ts");
+  const s=inspectSource("view.tsx",`import {send as submit} from './mail';
+import * as store from './db';
+import type {Model} from './types';
+submit(); store.save(); // Model()
+const ignored="submit()";`,"tsx");
+  assert.deepEqual(s.calls,[{name:"send",spec:"./mail",line:4},{name:"save",spec:"./db",line:4}]);
+  assert.equal(inspectSource("a.ts","import {x} from './x'; function foo(x){ x() }","ts").calls.length,0);
+});
+
+test("HTTP matching is method-specific, removes query data and avoids ambiguous routes",()=>{
+  const {inspectSource}=load("lib/relationships.ts");
+  const {featureMap}=load("lib/featureMap.ts");
+  const file=(path,text)=>({path,signals:inspectSource(path,text,"ts"),imports:[]});
+  const client=file("src/client.ts",`fetch('/api/summary?token=hidden',{method:'POST'}); fetch('/api/summary'); fetch(url); fetch('/api/summary', options);`);
+  const server=file("app/api/summary/route.ts","export async function POST(){}");
+  const map=featureMap([client,server]);
+  assert.equal(map.connections.length,1);
+  assert.equal(map.connections[0].http[0].method,"POST");
+  assert.equal(map.unmatched,1);
+  assert.ok(!JSON.stringify(map).includes("hidden"));
+  assert.equal(featureMap([client,server,file("other.ts","app.post('/api/summary',handle)")]).connections.length,0);
+});
+
+test("shared helpers support multiple features without transitive contamination",()=>{
+  const {featureMap}=load("lib/featureMap.ts");
+  const file=(path,target)=>({path,signals:{requests:[],handlers:[]},imports:target?[{target,calls:[]}]:[]});
+  const {profiles}=featureMap([file("features/Inventory/Page.tsx","mail.ts"),file("Donate.tsx","mail.ts"),file("mail.ts","utils.ts"),file("utils.ts")]);
+  assert.deepEqual(profiles["mail.ts"].supports.sort(),["Donations","Inventory"]);
+  assert.deepEqual(profiles["utils.ts"].supports,[]);
+  assert.equal(profiles["Donate.tsx"].role,"Interface");
+});
+
+test("API links and imported calls reuse the pinned scan without changing comparison edges",async t=>{
+  const body={"Payment.tsx":"import {save} from './store'; save(); fetch('/api/payments',{method:'POST'});","store.ts":"export function save(){}","app/api/payments/route.ts":"export const POST=()=>{}"};
+  const tree=Object.keys(body).map((path,i)=>({path,type:"blob",sha:String(i).repeat(40)}));
+  let reads=0;
+  t.mock.method(globalThis,"fetch",async url=>{
+    reads++;
+    assert.equal(new URL(url).searchParams.get("ref"),a);
+    return new Response(body[new URL(url).pathname.split("/contents/")[1]]);
+  });
+  const result=await analyzeDependencies("owner","repo",{...snapshot,tree},"test");
+  assert.equal(reads,3);
+  assert.equal(result.connections.length,2);
+  assert.equal(result.connections[0].calls[0].name,"save");
+  assert.deepEqual(result.edges,[{source:"Payment.tsx",target:"store.ts"}]);
+  assert.equal(result.connections[1].http[0].handlerLine,1);
+});

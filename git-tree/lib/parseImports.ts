@@ -1,16 +1,17 @@
 import * as ts from "typescript";
 import { posix as path } from "node:path";
 
-export function extractImports(content: string, extension: string): string[] {
+export function extractImports(content: string, extension: string, observe?: (node: ts.Node, file: ts.SourceFile) => void): string[] {
   const imports = new Set<string>();
   if (extension === "py") {
     for (const m of content.matchAll(/^\s*(?:from\s+([\w.]+)\s+import\s+([\w]+)|import\s+([\w.]+))/gm)) {
       imports.add(m[3] || (/^\.+$/.test(m[1]) ? m[1]+m[2] : m[1]));
     }
   } else {
-    const file = ts.createSourceFile("input."+extension, content, ts.ScriptTarget.Latest);
+    const file = ts.createSourceFile("input."+extension, content, ts.ScriptTarget.Latest, Boolean(observe));
     function visit(node: ts.Node) {
       if (imports.size >= 256) return;
+      observe?.(node, file);
       const spec = ts.isImportDeclaration(node) || ts.isExportDeclaration(node) ? node.moduleSpecifier :
         ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
           ts.isIdentifier(node.expression) && node.expression.text === "require") ? node.arguments[0] : undefined;
