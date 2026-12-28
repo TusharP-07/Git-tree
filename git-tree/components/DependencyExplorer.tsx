@@ -77,6 +77,10 @@ export default function DependencyExplorer({
   onNodeClick,
 }: Props) {
   const [pageSize, setPageSize] = useState(PAGE);
+  const [offset, setOffset] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [selection, setSelection] = useState<Block | Arrow>();
+  const [branch, setBranch] = useState(0);
   useEffect(() => {
     const media = window.matchMedia("(max-width: 640px)");
     const resize = () => {
@@ -85,14 +89,13 @@ export default function DependencyExplorer({
       setBranch(0);
       setPlaying(false);
     };
-    resize();
+    const frame = requestAnimationFrame(resize);
     media.addEventListener("change", resize);
-    return () => media.removeEventListener("change", resize);
+    return () => {
+      cancelAnimationFrame(frame);
+      media.removeEventListener("change", resize);
+    };
   }, []);
-  const [offset, setOffset] = useState(0);
-  const [playing, setPlaying] = useState(false);
-  const [selection, setSelection] = useState<Block | Arrow>();
-  const [branch, setBranch] = useState(0);
   function reset() {
     setPlaying(false);
     setSelection(undefined);
