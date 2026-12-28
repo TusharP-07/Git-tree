@@ -300,3 +300,30 @@ test("chat history and repository history stay in their own feature groups",()=>
   assert.deepEqual(profiles[path].direct,["Chat","Summaries"]);
   assert.deepEqual(profiles[history].direct,["Revision history"]);
 });
+
+test("explorer keeps feature helpers distinct from adjacent files across views",()=>{
+  const {scopeGraph,featureGroups,matchesGroup}=load("lib/explorer.ts");
+  const file=(id,role,direct=[],supports=[])=>({id,data:{profile:{role,direct,supports},feature:"ai"}});
+  const files=[file("panel","Interface",["Chat","Summary"]),file("api","API",["Summary"]),file("common","Storage",[],["Chat","Summary"]),file("other","API",["Orders"]),file("hidden","Storage")];
+  const edge=(source,target)=>({source,target,http:[],calls:[],imported:true});
+  const scope=scopeGraph(files,[edge("panel","api"),edge("api","common"),edge("other","common"),edge("other","hidden")],"Summary");
+  assert.deepEqual(featureGroups(files)[0],{name:"Summary",direct:2,helpers:1});
+  assert.deepEqual([...scope.matched],["panel","api","common"]);
+  assert.equal(scope.starts[0],"panel");
+  assert.ok(scope.starts.includes("other"));
+  assert.ok(!scope.starts.includes("hidden"));
+  assert.equal(scope.layers.find(x=>x.role==="API").pairs[0].links.length,2);
+  assert.equal(matchesGroup(files[2],"shared"),true);
+  assert.equal(matchesGroup(files[2],"role:Storage"),true);
+  assert.equal(matchesGroup(files[2],"signal:ai"),true);
+});
+test("flow prioritizes requests, permits alternative branches and stops before cycles",()=>{
+  const {scopeGraph,nextLinks}=load("lib/explorer.ts");
+  const files=["a","b","c","isolated"].map(id=>({id,data:{}}));
+  const edge=(source,target,http=[])=>({source,target,http,calls:[]});
+  const scope=scopeGraph(files,[edge("a","b"),edge("a","c",[{}]),edge("c","a"),edge("a","missing")],"all");
+  assert.deepEqual(nextLinks(scope,["a"]).map(e=>e.target),["c","b"]);
+  assert.deepEqual(nextLinks(scope,["a","c"]),[]);
+  assert.deepEqual(nextLinks(scope,["isolated"]),[]);
+  assert.deepEqual(scopeGraph([],[],"all").layers,[]);
+});
