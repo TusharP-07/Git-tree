@@ -40,6 +40,20 @@ const roles = new Map([
   ["Storage", "This module appears to work with stored data. A read or write is not confirmed."],
 ]);
 
+function describe(role: string, next?: Connection) {
+  if (!next) return roles.get(role)!;
+  const destination = nameOf(next.target);
+  const request = next.http[0];
+  if (request) {
+    const count = request.transfer?.fields;
+    const data = count === undefined ? "" : " with " + count + (count === 1 ? " field" : " fields");
+    return "Sends a request" + data + " to " + request.path + ". The route and method suggest " + destination + " handles it.";
+  }
+  const call = next.calls[0];
+  if (call) return "Uses " + call.name + "() from " + destination + " to handle part of the work.";
+  return "Imports code from " + destination + ". The scan could not identify a specific function call.";
+}
+
 export const MAX_STOPS = 5;
 
 // Breadth-first search from candidate entry files. Each file is visited at most
@@ -88,6 +102,7 @@ export function projectTour(scope: Scope) {
       : call ? nameOf(previous) + " line " + call.line : via ? "Imported by " + nameOf(previous) : "";
     const alternatives = (outgoing.get(file) ?? []).filter(link =>
       link.target !== best[index + 1] && !best.slice(0, index + 1).includes(link.target));
-    return { file, role, connection, evidence, description: roles.get(role)!, alternatives: alternatives.length };
+    const next = outgoing.get(file)?.find(link => link.target === best[index + 1]);
+    return { file, role, connection, evidence, description: describe(role, next), alternatives: alternatives.length };
   });
 }

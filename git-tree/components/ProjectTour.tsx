@@ -27,9 +27,9 @@ export default function ProjectTour({ scope, name, onFile, onFlow }: Props) {
   const last = steps.at(-1);
   const paths = steps.map(step => step.file);
   return (
-    <section aria-label="Project tour" className="h-full overflow-y-auto bg-white p-4 sm:p-6 dark:bg-[#11172a]">
+    <section aria-label="Project tour" className="bg-white p-3 sm:h-full sm:overflow-y-auto sm:p-6 dark:bg-[#11172a]">
       <div className="mx-auto max-w-3xl">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4 dark:border-white/10">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2 dark:border-white/10">
           <div>
             <h3 className="flex items-center gap-2 font-semibold">
               <MapPin size={17} className="text-indigo-500" />
@@ -47,14 +47,14 @@ export default function ProjectTour({ scope, name, onFile, onFlow }: Props) {
             </button>
           )}
         </div>
-        <ol className="mt-4">
+        <ol className="mt-3">
           {steps.map((step, i) => (
             <li key={step.file}>
               {i > 0 && (
                 <div className="grid items-center gap-2 py-2 text-center sm:grid-cols-[14rem_1fr] sm:gap-6 sm:text-left">
                   <div className="flex flex-col items-center">
                     <div className="h-3 border-l border-slate-400" />
-                    <span className="max-w-full break-all rounded-2xl border border-sky-800 bg-[#03111c] px-3 py-1 text-center text-xs font-medium text-sky-200">
+                    <span className="max-w-full [overflow-wrap:anywhere] rounded-2xl border border-sky-800 bg-[#03111c] px-2 py-1 text-center text-xs font-medium text-sky-200">
                       {step.connection}
                     </span>
                     <ArrowDown size={17} className="text-slate-500 dark:text-slate-400" />
@@ -66,7 +66,7 @@ export default function ProjectTour({ scope, name, onFile, onFlow }: Props) {
                 <div className={"mx-auto w-52 border border-white/15 px-5 py-4 text-center font-semibold text-white " + shapes[step.role]}>
                   {i + 1} · {roleNames[step.role]}
                 </div>
-                <div className="min-w-0 text-center sm:text-left">
+                <div className="min-w-0 break-words text-center sm:text-left">
                   <button className="break-all text-left text-sm font-semibold text-indigo-700 hover:underline dark:text-indigo-300"
                     title="Open file details" onClick={() => onFile(step.file)}>{step.file}</button>
                   <p className="mt-1 text-sm leading-relaxed text-slate-700 dark:text-slate-200">{step.description}</p>

@@ -273,7 +273,7 @@ export default function DependencyExplorer({
           />
         </div>
       ) : (
-        <div className={card + " flex min-h-0 flex-1 flex-col overflow-hidden"}>
+        <div className={card + (touring ? " min-h-0 flex-1 overflow-y-auto sm:flex sm:flex-col sm:overflow-hidden" : " flex min-h-0 flex-1 flex-col overflow-hidden")}>
           {!scope.starts.length ? (
             <div className="p-5">
               No files in this selection.{" "}
@@ -294,7 +294,7 @@ export default function DependencyExplorer({
                           ? decisionsOpen ? "What happens at this check?" : "How does this work?"
                           : selected?.name}
                   </h3>
-                  <p className={muted + " break-words"}>
+                  <p className={muted + " [overflow-wrap:anywhere]"}>
                     {selected && visible === "Features" ? featureSummary(selected.name, examples.get(selected.name)) : touring ? "Follow one example or choose a feature from the filter." : overview
                       ? "Select a suggested feature to explore its files. Lower nodes show example dependencies."
                       : architecture
@@ -373,7 +373,7 @@ export default function DependencyExplorer({
                   )}
                 </div>
               </div>
-              <div className="relative flex min-h-0 flex-1 bg-slate-50 dark:bg-[#0c1426]">
+              <div className={"relative flex min-h-0 flex-1 bg-slate-50 dark:bg-[#0c1426]" + (touring ? " max-sm:block" : "")}>
                 <div className="relative min-w-0 flex-1">
                   {touring ? (
                     <ProjectTour scope={scope} name={selected?.name ?? repo} onFile={onNodeClick}

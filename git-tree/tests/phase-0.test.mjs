@@ -447,6 +447,9 @@ test("a project tour follows an actual request into storage and shows alternate 
   assert.deepEqual(steps.map(s=>s.file),["0","1","2","3"]);
   assert.match(steps[1].connection,/possible match/);
   assert.match(steps[1].evidence,/line 4.*line 8/);
+  assert.match(steps[0].description,/request.*api\/pay/);
+  assert.match(steps[1].description,/save\(\)/);
+  assert.match(steps[3].description,/not confirmed/);
   assert.equal(steps[1].alternatives,1);
   assert.equal(steps[2].alternatives,0);
   assert.equal(steps[3].connection,"Calls save()");
