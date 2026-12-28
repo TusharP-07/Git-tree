@@ -437,3 +437,42 @@ test("feature requirements filter existing candidates without widening matches o
   assert.equal(rule.matches.length,2);
   assert.deepEqual(forFeature(mapping,[]).requirements,[]);
 });
+
+test("a project tour follows an actual request into storage and shows alternate calls",()=>{
+  const {projectTour}=load("lib/projectTour.ts");
+  const {scopeGraph}=load("lib/explorer.ts");
+  const files=["Interface","API","Service","Storage","Logic"].map((role,i)=>({id:String(i),data:{profile:{role,direct:["Payments"],supports:[]}}}));
+  const edges=["01","12","23","14","21"].map(([source,target],i)=>({source,target,imported:i!==0,http:i?[]:[{method:"POST",path:"/api/pay",line:4,handlerLine:8}],calls:i?[{name:"save",line:9}]:[]}));
+  const steps=projectTour(scopeGraph(files,edges,"Payments"));
+  assert.deepEqual(steps.map(s=>s.file),["0","1","2","3"]);
+  assert.match(steps[1].connection,/possible match/);
+  assert.match(steps[1].evidence,/line 4.*line 8/);
+  assert.match(steps[0].description,/request.*api\/pay/);
+  assert.match(steps[1].description,/save\(\)/);
+  assert.match(steps[3].description,/not confirmed/);
+  assert.equal(steps[1].alternatives,1);
+  assert.equal(steps[2].alternatives,0);
+  assert.equal(steps[3].connection,"Calls save()");
+});
+
+test("tours respect feature boundaries, skip unread files and cap long paths",()=>{
+  const {projectTour,MAX_STOPS}=load("lib/projectTour.ts");
+  const {scopeGraph}=load("lib/explorer.ts");
+  const files=[..."abcdefghij"].map((id,i)=>({id,data:{profile:{role:i===0?"Interface":i===8?"Unread":i===9?"Storage":"Logic",direct:[i===9?"Other":"Shop"],supports:[]}}}));
+  const links=[..."abcdefghi"].map((source,i)=>({source,target:files[i+1].id,imported:true,http:[],calls:[]}));
+  links.push({...links[0],target:"j"});
+  const steps=projectTour(scopeGraph(files,links,"Shop"));
+  assert.equal(steps.length,MAX_STOPS);
+  assert.deepEqual(steps.map(s=>s.file),[..."abcde"]);
+  assert.equal(projectTour(scopeGraph(files,[],"Shop")).length,1);
+  assert.deepEqual(projectTour(scopeGraph(files.slice(8),links,"Shop")),[]);
+  assert.deepEqual(projectTour(scopeGraph([],[],"all")),[]);
+});
+
+test("summaries distinguish inferred requests, imports and unknown features",()=>{
+  const {featureSummary}=load("lib/projectTour.ts");
+  const example={source:"ui/Donate.tsx",target:"app/api/donate/route.ts",calls:[],http:[]};
+  assert.match(featureSummary("Donations",example),/Donate.tsx imports code from donate\/route.ts/);
+  assert.match(featureSummary("Donations",{...example,http:[{method:"POST",path:"/api/donate"}]}),/may handle/);
+  assert.match(featureSummary("Custom tools"),/No connection/);
+});
