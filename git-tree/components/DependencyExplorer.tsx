@@ -1,13 +1,22 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowRight, Boxes, FileCode2, Layers3, Route, RotateCcw } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Pause, Play, Boxes, FileCode2, Layers3, Route, RotateCcw } from "lucide-react";
 import type { Node, Edge } from "reactflow";
 import type { FileNodeData } from "@/types";
 import type { Connection } from "@/lib/featureMap";
 import type { BusinessFocus } from "./BusinessLens";
 import { dependencyFeatureLabels } from "@/lib/dependencyFeatures";
-import { featureExamples, featureGroups, nextLinks, scopeGraph, type Scope } from "@/lib/explorer";
+import { featureExamples, featureGroups, nextLinks, scopeGraph } from "@/lib/explorer";
+import {
+  PAGE,
+  featureDiagram,
+  flowDiagram,
+  architectureDiagram,
+  type Arrow,
+  type Block,
+} from "@/lib/diagrams";
+import DiagramCanvas from "./DiagramCanvas";
 import GraphCanvas from "./GraphCanvas";
 
 const views = [
@@ -23,34 +32,6 @@ const control =
   "rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium hover:border-indigo-400 dark:border-white/15 dark:bg-[#18223a]";
 const accent =
   "inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-500";
-const colors: Record<string, string> = {
-  Interface: "bg-sky-500",
-  API: "bg-violet-500",
-  Service: "bg-amber-500",
-  Logic: "bg-indigo-500",
-  Middleware: "bg-rose-500",
-  Storage: "bg-emerald-500",
-  Tests: "bg-cyan-600",
-};
-const descriptions: Record<string, string> = {
-  Interface: "Screens and controls people use",
-  API: "Routes that receive requests",
-  Service: "Helpers and external integrations",
-  Logic: "Functions that process information",
-  Middleware: "Checks along the request path",
-  Storage: "Files associated with stored data",
-  Tests: "Examples and automated checks",
-  Unread: "Files that could not be read",
-};
-function Role({ name }: { name: string }) {
-  return (
-    <span className="inline-flex items-center gap-2 text-xs font-semibold">
-      <span aria-hidden className={`h-2 w-2 rounded-full ${colors[name] ?? "bg-slate-400"}`} />
-      {name}
-    </span>
-  );
-}
-
 function Evidence({ link }: { link: Connection }) {
   const request = link.http[0],
     call = link.calls[0];
@@ -69,171 +50,18 @@ function Evidence({ link }: { link: Connection }) {
   return <span className={muted}>Imports or re-exports this module</span>;
 }
 
-function Flow({
-  scope,
-  path,
-  setPath,
-  open,
-}: {
-  scope: Scope;
-  path: string[];
-  setPath: (p: string[]) => void;
-  open: (path: string) => void;
-}) {
-  const current = path[path.length - 1];
-  if (!current) return <p>No starting file found in this sample.</p>;
-  const options = nextLinks(scope, path);
-  const backLinks = (scope.outgoing.get(current)?.length ?? 0) - options.length;
-  return (
-    <div className="mx-auto max-w-3xl space-y-4">
-      <h3 className="text-lg font-semibold">Follow a connection</h3>
-      <p className={muted}>
-        Choose a starting file and follow one branch at a time. Steps trace code references. Actual execution
-        order is unknown.
-      </p>
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="text-xs font-medium" htmlFor="flow-start">
-          Start at
-        </label>
-        <select
-          id="flow-start"
-          className={control + " min-w-0 flex-1"}
-          value={path[0]}
-          onChange={(e) => setPath([e.target.value])}
-        >
-          {scope.starts.map((file) => (
-            <option key={file}>{file}</option>
-          ))}
-        </select>
-        <button className={control + " inline-flex items-center gap-1"} onClick={() => setPath([path[0]])}>
-          <RotateCcw size={13} /> Restart
-        </button>
-      </div>
-      <ol aria-label="Selected path">
-        {path.map((file, i) => {
-          const link = i ? scope.outgoing.get(path[i - 1])?.find((e) => e.target === file) : undefined;
-          return (
-            <li key={file}>
-              {link && (
-                <div className="flex items-center gap-3 py-2 pl-5">
-                  <ArrowDown size={18} className="shrink-0 text-indigo-500" />
-                  <Evidence link={link} />
-                </div>
-              )}
-              <div
-                className={
-                  card + " flex items-center gap-3 p-3 " + (current === file ? "ring-2 ring-indigo-500" : "")
-                }
-              >
-                <span className="rounded-full bg-indigo-100 px-2.5 py-1 text-xs font-bold text-indigo-800">
-                  {i + 1}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <Role name={scope.roles.get(file)!} />
-                  <p className="break-all font-mono text-xs">{file}</p>
-                </div>
-                {file === current ? (
-                  <button className={control} onClick={() => open(file)}>
-                    Open file
-                  </button>
-                ) : (
-                  <button className={control} onClick={() => setPath(path.slice(0, i + 1))}>
-                    Back here
-                  </button>
-                )}
-              </div>
-            </li>
-          );
-        })}
-      </ol>
-      <div role="status" className={muted}>
-        {options.length
-          ? "Choose the next file to explore."
-          : "No further connections found in this selection."}{" "}
-        {backLinks > 0 && "Links back to previous steps are hidden to avoid loops."}
-      </div>
-      <div className="grid gap-2 sm:grid-cols-2">
-        {options.map((link) => (
-          <button
-            className={card + " min-w-0 p-3 text-left hover:border-indigo-400"}
-            key={link.target}
-            onClick={() => setPath([...path, link.target])}
-          >
-            <Evidence link={link} />
-            <span className="mt-1 flex items-center gap-2 break-all font-mono text-xs">
-              <ArrowRight className="shrink-0" size={14} />
-              {link.target}
-            </span>
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function Architecture({ scope, trace }: { scope: Scope; trace: (path: string[]) => void }) {
-  return (
-    <div className="mx-auto max-w-5xl space-y-3">
-      <h3 className="text-lg font-semibold">How the layers connect</h3>
-      <p className={muted}>
-        Arrows go from a file to the module it uses or the API it may contact. Expand a destination to see the
-        file pairs. Roles are estimates.
-      </p>
-      {scope.layers.map((layer) => (
-        <div
-          key={layer.role}
-          className={card + " grid items-start gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]"}
-        >
-          <div>
-            <Role name={layer.role} />
-            <p className={muted}>{descriptions[layer.role]}</p>
-            <details className="mt-2 text-xs">
-              <summary className="cursor-pointer font-semibold">
-                {layer.files.length} {layer.files.length === 1 ? "file" : "files"}
-              </summary>
-              {layer.files.map((file) => (
-                <button
-                  key={file}
-                  className="mt-2 block break-all text-left hover:underline"
-                  onClick={() => trace([file])}
-                >
-                  {file}
-                </button>
-              ))}
-            </details>
-          </div>
-          <div className="space-y-2 border-l-2 border-indigo-200 pl-3 dark:border-indigo-400/40">
-            {!layer.pairs.length && <p className={muted}>No outgoing links detected here.</p>}
-            {layer.pairs.map((pair) => (
-              <details key={pair.to} className="rounded-lg bg-slate-50 px-3 py-2 dark:bg-black/20">
-                <summary className="cursor-pointer text-xs">
-                  <span className="ml-1 inline-flex flex-wrap items-center gap-2">
-                    <ArrowRight size={16} />
-                    <Role name={pair.to} /> · {pair.links.length} {pair.links.length === 1 ? "link" : "links"}
-                  </span>
-                </summary>
-                {pair.links.map((link) => (
-                  <button
-                    key={JSON.stringify([link.source, link.target])}
-                    className="mt-2 block w-full border-t border-slate-200 pt-2 text-left hover:underline dark:border-white/10"
-                    onClick={() => trace([link.source, link.target])}
-                  >
-                    <span className="block break-all font-mono text-xs">
-                      {link.source} → {link.target}
-                    </span>
-                    <Evidence link={link} /> <span className="text-xs font-semibold">Follow flow →</span>
-                  </button>
-                ))}
-              </details>
-            ))}
-          </div>
-        </div>
-      ))}
-    </div>
-  );
+function explain(link: Connection, role?: string) {
+  if (link.http.length) return "The request may reach this handler. Its method and route match.";
+  if (!link.calls.length)
+    return "The previous file imports this module or passes its exports on to other files.";
+  if (role === "Storage") return "The previous file calls a helper that appears to handle stored data.";
+  if (role === "Middleware") return "This call may check or prepare a request before it continues.";
+  if (role === "Service") return "The previous file asks a service to handle part of the work.";
+  return "The previous file calls a function from this module.";
 }
 
 type Props = {
+  repo: string;
   nodes: Node<FileNodeData>[];
   edges: Edge[];
   businessOpen: boolean;
@@ -241,13 +69,40 @@ type Props = {
   onNodeClick: (file: string) => void;
 };
 export default function DependencyExplorer({
+  repo,
   nodes,
   edges,
   businessOpen,
   businessFocus,
   onNodeClick,
 }: Props) {
-  const scroll = useRef<HTMLDivElement>(null);
+  const [pageSize, setPageSize] = useState(PAGE);
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 640px)");
+    const resize = () => {
+      setPageSize(media.matches ? 2 : PAGE);
+      setOffset(0);
+      setBranch(0);
+      setPlaying(false);
+    };
+    resize();
+    media.addEventListener("change", resize);
+    return () => media.removeEventListener("change", resize);
+  }, []);
+  const [offset, setOffset] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [selection, setSelection] = useState<Block | Arrow>();
+  const [branch, setBranch] = useState(0);
+  function reset() {
+    setPlaying(false);
+    setSelection(undefined);
+    setOffset(0);
+    setBranch(0);
+  }
+  function switchTo(next: View) {
+    reset();
+    setView(next);
+  }
   const [view, setView] = useState<View>("Features");
   const [group, setGroup] = useState("all");
   const [trail, setTrail] = useState<string[]>([]);
@@ -271,18 +126,80 @@ export default function DependencyExplorer({
     [nodes, edges, group],
   );
   const select = (name: string) => {
+    reset();
     setGroup(name);
     const example = examples.get(name);
     setTrail(example ? [example.source] : []);
   };
   const trace = (path: string[]) => {
     setTrail(path);
-    setView("Flow");
+    switchTo("Flow");
   };
-  const path = trail.length ? trail : scope.starts.slice(0, 1);
+  const path = useMemo(() => (trail.length ? trail : scope.starts.slice(0, 1)), [trail, scope]);
   const visible = businessOpen ? "Files" : view;
-  const example = examples.get(group);
   const selected = groups.find((g) => g.name === group);
+  const current = path.at(-1);
+  const choices = useMemo(() => nextLinks(scope, path), [scope, path]);
+  const next = choices[branch];
+  const model = useMemo(() => {
+    if (visible === "Files") return null;
+    if (visible === "Architecture" || (visible === "Features" && group !== "all" && !selected))
+      return architectureDiagram(scope);
+    if (visible === "Flow") return flowDiagram(scope, path, offset, pageSize);
+    if (!groups.length) return architectureDiagram(scope);
+    return featureDiagram(
+      repo,
+      nodes,
+      edges.map((edge) => edge.data.connection),
+      selected ? [selected] : groups,
+      offset,
+      pageSize,
+    );
+  }, [visible, group, selected, scope, path, offset, pageSize, groups, repo, nodes, edges]);
+  const diagramKey = JSON.stringify([visible, group, offset, pageSize, path, !!selection]);
+  function visit(block: Block) {
+    setPlaying(false);
+    if (block.feature) {
+      select(block.feature);
+      setSelection(block);
+      return;
+    }
+    if (block.role === "Project") {
+      select("all");
+      return;
+    }
+    if (block.next) {
+      trace([...path, block.id]);
+      return;
+    }
+    if (block.step && !block.current) {
+      trace(path.slice(0, block.step));
+      return;
+    }
+    setSelection(block);
+  }
+  useEffect(() => {
+    if (!playing || visible !== "Flow" || !next) return;
+    const timer = setTimeout(() => {
+      const updated = [...path, next.target];
+      setTrail(updated);
+      setBranch(0);
+      setOffset(0);
+      // Stop at forks so the viewer controls the route.
+      if (nextLinks(scope, updated).length !== 1) setPlaying(false);
+    }, 2400);
+    return () => clearTimeout(timer);
+  }, [playing, visible, next, path, scope]);
+  const step =
+    path.length > 1
+      ? scope.outgoing.get(path[path.length - 2])?.find((link) => link.target === current)
+      : undefined;
+  const activeSelection = businessOpen ? undefined : selection;
+  const fileList = activeSelection && "paths" in activeSelection ? activeSelection.paths : [];
+  const evidence = activeSelection && "links" in activeSelection ? activeSelection.links : [];
+  const canPage = model && model.total > pageSize;
+  const overview = visible === "Features" && group === "all" && groups.length > 0;
+  const architecture = visible === "Architecture" || (visible === "Features" && !overview && !selected);
   return (
     <section
       aria-label="Dependency explorer"
@@ -300,7 +217,7 @@ export default function DependencyExplorer({
                 type="button"
                 key={name}
                 aria-pressed={view === name}
-                onClick={() => setView(name)}
+                onClick={() => switchTo(name)}
                 className={
                   "flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-2 text-xs font-semibold sm:px-3 " +
                   (view === name ? "bg-indigo-600 text-white" : "hover:bg-slate-100 dark:hover:bg-white/10")
@@ -355,139 +272,251 @@ export default function DependencyExplorer({
           />
         </div>
       ) : (
-        <div
-          ref={scroll}
-          key={visible}
-          className="min-h-0 flex-1 overflow-y-auto rounded-2xl border border-slate-200 bg-slate-100/60 p-4 dark:border-white/10 dark:bg-[#0f1627] sm:p-6"
-        >
-          {!nodes.length ? (
-            <p>No supported files in the current scan.</p>
+        <div className={card + " flex min-h-0 flex-1 flex-col overflow-hidden"}>
+          {!scope.starts.length ? (
+            <div className="p-5">
+              No files in this selection.{" "}
+              <button className="underline" onClick={() => select("all")}>
+                Clear filter
+              </button>
+            </div>
           ) : (
             <>
-              {group !== "all" && (
-                <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl bg-indigo-100 px-4 py-3 text-xs text-indigo-900 dark:bg-indigo-500/15 dark:text-indigo-100">
-                  <strong>{scope.matched.size} matching files</strong>
-                  <span>{scope.starts.length - scope.matched.size} direct neighbors</span>
-                  <button className="ml-auto underline" onClick={() => select("all")}>
-                    Clear filter
-                  </button>
-                </div>
-              )}
-              {visible === "Features" && (
-                <>
-                  <h3 className="text-lg font-semibold">What does this project do?</h3>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-2 dark:border-white/10">
+                <div className="min-w-0">
+                  <h3 className="font-semibold">
+                    {overview
+                      ? "What does this project do?"
+                      : architecture
+                        ? "How the layers connect"
+                        : visible === "Flow"
+                          ? "Follow a branch"
+                          : selected?.name}
+                  </h3>
                   <p className={muted}>
-                    Suggestions come from file names, folders and API paths. Helpers are files imported
-                    directly by a feature. A file can support several features.
+                    {overview
+                      ? "Select a suggested feature to explore its files. Lower nodes show example dependencies."
+                      : architecture
+                        ? "Select a layer’s files or an arrow to see the evidence. Roles are estimates."
+                        : visible === "Flow"
+                          ? "This path shows code connections. Actual execution can vary. Playback pauses at new forks."
+                          : "Suggested from names and routes. Select a node to see its files."}
                   </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {canPage && (
+                    <>
+                      <button
+                        className={control}
+                        disabled={!offset}
+                        onClick={() => {
+                          setSelection(undefined);
+                          setPlaying(false);
+                          setBranch(offset - pageSize);
+                          setOffset(offset - pageSize);
+                        }}
+                      >
+                        Previous page
+                      </button>
+                      <span className={muted}>
+                        {offset + 1}–{Math.min(offset + pageSize, model.total)} of {model.total}
+                      </span>
+                      <button
+                        className={control}
+                        disabled={offset + pageSize >= model.total}
+                        onClick={() => {
+                          setSelection(undefined);
+                          setPlaying(false);
+                          setBranch(offset + pageSize);
+                          setOffset(offset + pageSize);
+                        }}
+                      >
+                        Next page
+                      </button>
+                    </>
+                  )}
                   {group !== "all" && (
-                    <div className={card + " my-4 p-4"}>
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h4 className="font-semibold">{selected?.name ?? "Selected files"}</h4>
-                        <div className="flex gap-2">
-                          <button className={accent} disabled={!path.length} onClick={() => setView("Flow")}>
-                            Follow flow <ArrowRight size={14} />
-                          </button>
-                          <button className={control} onClick={() => setView("Files")}>
-                            See graph
-                          </button>
+                    <button className={control} onClick={() => select("all")}>
+                      Clear filter
+                    </button>
+                  )}
+                  {visible === "Features" && !overview && (
+                    <button className={accent} onClick={() => switchTo("Flow")}>
+                      Follow flow
+                    </button>
+                  )}
+                  {visible === "Flow" && (
+                    <select
+                      className={control + " max-w-56"}
+                      aria-label="Starting file"
+                      value={path[0]}
+                      onChange={(e) => trace([e.target.value])}
+                    >
+                      {scope.starts.map((file) => (
+                        <option key={file}>{file}</option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              </div>
+              <div className="relative flex min-h-0 flex-1 bg-slate-50 dark:bg-[#0c1426]">
+                <div className="relative min-w-0 flex-1">
+                  {model && (
+                    <DiagramCanvas
+                      key={diagramKey}
+                      model={model}
+                      playing={playing}
+                      onBlock={visit}
+                      onArrow={(a) => {
+                        setPlaying(false);
+                        setSelection(a);
+                      }}
+                    />
+                  )}
+                </div>
+                {activeSelection && (
+                  <aside
+                    aria-label="Graph details"
+                    className="absolute inset-x-2 bottom-2 z-10 max-h-[65%] overflow-auto rounded-xl border border-slate-200 bg-white p-4 shadow-lg sm:static sm:max-h-none sm:w-72 sm:rounded-none dark:border-white/10 dark:bg-[#121c32]"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <strong className="break-all">
+                        {"title" in activeSelection ? activeSelection.title : "Connection details"}
+                      </strong>
+                      <button
+                        className={control}
+                        aria-label="Close details"
+                        onClick={() => setSelection(undefined)}
+                      >
+                        ×
+                      </button>
+                    </div>
+                    {fileList.length > 0 && (
+                      <p className={muted + " mt-2"}>
+                        Choose a file to trace its connections or read its summary.
+                      </p>
+                    )}
+                    {fileList.map((file) => (
+                      <div key={file} className="mt-3 border-t border-slate-200 pt-2 dark:border-white/10">
+                        <div className={muted}>{scope.roles.get(file)}</div>
+                        <div className="break-all font-mono text-xs">{file}</div>
+                        <div className="mt-2 flex gap-3 text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+                          <button onClick={() => trace([file])}>Trace from here</button>
+                          <button onClick={() => onNodeClick(file)}>Open file</button>
                         </div>
                       </div>
-                      {example && (
-                        <button
-                          type="button"
-                          className="mt-3 block w-full rounded-lg bg-slate-50 p-3 text-left hover:underline dark:bg-black/20"
-                          onClick={() => {
-                            trace([example.source, example.target]);
-                          }}
-                        >
-                          <span className="block break-all font-mono text-xs">
-                            {example.source} → {example.target}
-                          </span>
-                          <Evidence link={example} /> · Explore this link
-                        </button>
-                      )}
-                      <div className="mt-3 flex flex-wrap gap-4">
-                        {scope.layers.map((layer) => {
-                          const count = layer.files.filter((file) => scope.matched.has(file)).length;
-                          return count ? (
-                            <span key={layer.role}>
-                              <Role name={layer.role} /> · {count}
-                            </span>
-                          ) : null;
-                        })}
-                      </div>
-                      <details className="mt-3 text-xs">
-                        <summary className="cursor-pointer">Explore matching files</summary>
-                        {[...scope.matched].map((file) => (
-                          <button
-                            key={file}
-                            className="mt-2 block break-all text-left hover:underline"
-                            onClick={() => trace([file])}
-                          >
-                            {file} →
-                          </button>
-                        ))}
-                      </details>
-                    </div>
-                  )}
-                  {!groups.length && (
-                    <div className="mt-5 space-y-2">
-                      <p>No clear feature names found. Explore the technical layers instead.</p>
-                      <button className={accent} onClick={() => setView("Architecture")}>
-                        See architecture
-                      </button>
-                    </div>
-                  )}
-                  <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                    {groups.map((g) => (
-                      <button
-                        key={g.name}
-                        aria-pressed={group === g.name}
-                        onClick={() => {
-                          select(g.name);
-                          scroll.current?.scrollTo({ top: 0 });
-                        }}
-                        className={
-                          card +
-                          " min-w-0 p-4 text-left hover:border-indigo-400 aria-pressed:ring-2 aria-pressed:ring-indigo-500"
-                        }
-                      >
-                        <span className="flex items-center justify-between gap-2 font-semibold">
-                          <span className="break-words">{g.name}</span>
-                          <ArrowRight size={16} />
-                        </span>
-                        <span className={muted}>
-                          {g.direct} directly matched · {g.helpers} {g.helpers === 1 ? "helper" : "helpers"}
-                        </span>
-                        <span className="mt-3 block truncate font-mono text-[11px] text-slate-500 dark:text-slate-300">
-                          {examples.has(g.name) ? (
-                            <>
-                              {examples.get(g.name)?.source.split("/").pop()} →{" "}
-                              {examples.get(g.name)?.target.split("/").pop()}
-                            </>
-                          ) : (
-                            "No internal link confirmed"
-                          )}
-                        </span>
-                        <span className="mt-3 flex h-1.5 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
-                          <span
-                            className="bg-indigo-500"
-                            style={{ width: (100 * g.direct) / (g.direct + g.helpers) + "%" }}
-                          />
-                        </span>
-                      </button>
                     ))}
+                    {evidence.map((link) => (
+                      <div
+                        key={JSON.stringify([link.source, link.target])}
+                        className="mt-3 space-y-2 border-t border-slate-200 pt-3 dark:border-white/10"
+                      >
+                        <p className="break-all font-mono text-xs">
+                          {link.source} → {link.target}
+                        </p>
+                        <p>{explain(link, scope.roles.get(link.target))}</p>
+                        <Evidence link={link} />
+                        <button
+                          className={control + " block"}
+                          onClick={() => trace([link.source, link.target])}
+                        >
+                          Follow this link
+                        </button>
+                      </div>
+                    ))}
+                  </aside>
+                )}
+              </div>
+              {visible === "Flow" && (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 p-3 dark:border-white/10">
+                  <div role="status" className="min-w-0 flex-1 text-xs">
+                    <strong className="break-all">
+                      Step {path.length} · {current}
+                    </strong>
+                    {step && <p>{explain(step, scope.roles.get(step.target))}</p>}
+                    <div>{step ? <Evidence link={step} /> : "Starting point"}</div>
+                    {!next && (
+                      <p>No further links in this selection. Previously visited files are skipped.</p>
+                    )}
                   </div>
-                </>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {choices.length > 1 && (
+                      <select
+                        className={control + " max-w-44"}
+                        aria-label="Next branch"
+                        value={branch}
+                        onChange={(e) => {
+                          setPlaying(false);
+                          const index = Number(e.target.value);
+                          setBranch(index);
+                          setOffset(Math.floor(index / pageSize) * pageSize);
+                        }}
+                      >
+                        {choices.map((link, i) => (
+                          <option key={link.target} value={i}>
+                            {link.target}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    <button
+                      className={control}
+                      disabled={path.length < 2}
+                      onClick={() => trace(path.slice(0, -1))}
+                    >
+                      Previous
+                    </button>
+                    <button
+                      className={accent + " disabled:opacity-50"}
+                      disabled={!next}
+                      onClick={() => {
+                        setSelection(undefined);
+                        setPlaying(!playing);
+                      }}
+                    >
+                      {playing ? (
+                        <>
+                          <Pause size={14} />
+                          Pause
+                        </>
+                      ) : (
+                        <>
+                          <Play size={14} />
+                          Play
+                        </>
+                      )}
+                    </button>
+                    <button
+                      className={control}
+                      disabled={!next}
+                      onClick={() => trace([...path, next.target])}
+                    >
+                      Next
+                    </button>
+                    <button
+                      className={control + " inline-flex items-center gap-1"}
+                      onClick={() => {
+                        trace([path[0]]);
+                        setPlaying(nextLinks(scope, [path[0]]).length === 1);
+                      }}
+                    >
+                      <RotateCcw size={13} />
+                      Replay
+                    </button>
+                  </div>
+                </div>
               )}
-              {visible === "Flow" && <Flow scope={scope} path={path} setPath={setTrail} open={onNodeClick} />}
-              {visible === "Architecture" &&
-                (scope.starts.length ? (
-                  <Architecture scope={scope} trace={trace} />
-                ) : (
-                  <p>No files match this filter.</p>
-                ))}
+              <div
+                className={
+                  muted + " flex flex-wrap gap-x-5 border-t border-slate-200 px-4 py-1 dark:border-white/10"
+                }
+              >
+                <span>
+                  Solid · {overview || (selected && visible === "Features") ? "group or import" : "import"}
+                </span>
+                <span>Dashed · possible API match</span>
+                <span>Select a dependency arrow for evidence</span>
+              </div>
             </>
           )}
         </div>
