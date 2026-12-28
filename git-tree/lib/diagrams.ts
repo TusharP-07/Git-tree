@@ -54,7 +54,8 @@ function fileTitle(path: string, role: string) {
     .replace(/\/(route|index|page)$/, "");
   const words = readable(stem)
     .replace(/ DB$/, " data")
-    .replace(/ (Service|Controller|Model)$/, "");
+    .replace(/ (Controller|Model)$/, "")
+    .replace(/ Service$/, " service");
   return words.charAt(0).toUpperCase() + words.slice(1) || roleNames[role] || basename(path);
 }
 
@@ -190,18 +191,25 @@ export function featureDiagram(
     if (chosen.size >= limit) break;
     chosen.add(path);
   }
-  const services = [...chosen].map((path, index) => {
+  // Position a shared module near the centre of its referring features.
+  const ownerCentre = (path: string) => {
     const owners = targets.get(path)!;
-    const id = "target-" + index;
-    for (const [from, evidence] of owners) arrows.push(arrow(from, id, evidence));
-    return {
-      id,
-      title: fileTitle(path, profiles.get(path)!.role),
-      role: profiles.get(path)!.role,
-      paths: [path],
-      subtitle: owners.size > 1 ? "Shared by " + owners.size + " features" : basename(path),
-    };
-  });
+    return features.reduce((sum, feature, i) => sum + (owners.has(feature.id) ? i : 0), 0) / owners.size;
+  };
+  const services = [...chosen]
+    .sort((a, b) => ownerCentre(a) - ownerCentre(b))
+    .map((path, index) => {
+      const owners = targets.get(path)!;
+      const id = "target-" + index;
+      for (const [from, evidence] of owners) arrows.push(arrow(from, id, evidence));
+      return {
+        id,
+        title: fileTitle(path, profiles.get(path)!.role),
+        role: profiles.get(path)!.role,
+        paths: [path],
+        subtitle: owners.size > 1 ? "Shared by " + owners.size + " features" : basename(path),
+      };
+    });
   return {
     rows: [{ blocks: [root] }, { blocks: features }, ...(services.length ? [{ blocks: services }] : [])],
     arrows,

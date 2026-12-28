@@ -383,3 +383,15 @@ test("flow explains a possible request and labels the action without losing call
   assert.equal(model.arrows[1].label,"Find user");
   assert.equal(model.arrows[1].links[0].calls[0].line,7);
 });
+
+test("feature layout keeps shared services between their callers and preserves source names",()=>{
+  const {featureGroups}=load("lib/explorer.ts");
+  const {featureDiagram}=load("lib/diagrams.ts");
+  const file=(id,direct,supports=[])=>({id,data:{profile:{role:"Service",direct,supports}}});
+  const files=[file("a",["A"]),file("b",["B"]),file("c",["C"]),file("PaymentService.ts",[],["A","C"]),file("left",[],["A"]),file("right",[],["C"])];
+  const links=[["a","PaymentService.ts"],["c","PaymentService.ts"],["a","left"],["c","right"]].map(([source,target])=>({source,target,calls:[],http:[],imported:true}));
+  const graph=featureDiagram("demo",files,links,featureGroups(files),0);
+  assert.deepEqual(graph.rows[2].blocks.map(b=>b.title),["Left","Payment service","Right"]);
+  assert.equal(graph.rows[2].blocks[1].paths[0],"PaymentService.ts");
+  assert.equal(graph.arrows.filter(a=>a.to===graph.rows[2].blocks[1].id).length,2);
+});

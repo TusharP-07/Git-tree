@@ -1,13 +1,11 @@
 "use client";
 import { memo, useMemo } from "react";
 import ReactFlow, {
-  Background,
   Controls,
   Handle,
   Position,
   MarkerType,
   BaseEdge,
-  getBezierPath,
   type NodeProps,
   type Node,
   type Edge,
@@ -36,34 +34,28 @@ import {
 import { roleNames, type Diagram, type Block, type Arrow } from "@/lib/diagrams";
 
 const colors: Record<string, string> = {
-  Project: "#4f46d6",
-  Interface: "#1465c8",
-  API: "#7436c6",
-  Middleware: "#be244b",
-  Service: "#087687",
-  Logic: "#b64b0c",
-  Storage: "#047553",
+  Project: "#252642",
+  Interface: "#1e2a43",
+  API: "#302240",
+  Middleware: "#412323",
+  Service: "#1e3139",
+  Logic: "#42291f",
+  Storage: "#1f312a",
 };
-const palette = ["#1e61d2", "#047553", "#b64b0c", "#7937bf", "#ba2559"];
+const palette = ["#1e2a43", "#402d20", "#1f312a", "#302240", "#412323"];
+const topics: [RegExp, typeof Boxes, string, number][] = [
+  [/auth|sign in|login/i, KeyRound, "#93c5fd", 0],
+  [/payment|donat/i, CreditCard, "#fbc47c", 1],
+  [/user|volunteer/i, Users, "#87e4b5", 2],
+  [/events?|calendar/i, CalendarDays, "#c9b2ff", 3],
+  [/chat/i, MessageSquare, "#93c5fd", 0],
+  [/summar/i, FileText, "#87e4b5", 2],
+];
 function shape(role: string) {
-  switch (role) {
-    case "Project":
-      return { borderRadius: 60 };
-    case "Storage":
-      return { borderRadius: "50% / 17%" };
-    case "Interface":
-      return { borderRadius: 9 };
-    case "API":
-      return { clipPath: "polygon(8% 0,92% 0,100% 50%,92% 100%,8% 100%,0 50%)" };
-    case "Middleware":
-      return { clipPath: "polygon(9% 0,91% 0,100% 50%,91% 100%,9% 100%,0 50%)" };
-    case "Service":
-      return { borderRadius: "28px 6px" };
-    case "Logic":
-      return { borderRadius: 4 };
-    default:
-      return { borderRadius: 18 };
-  }
+  if (role === "API" || role === "Middleware")
+    return { clipPath: "polygon(8% 0,92% 0,100% 50%,92% 100%,8% 100%,0 50%)" };
+  if (role === "Storage") return { borderRadius: "50% / 16%" };
+  return { borderRadius: role === "Interface" || role === "Service" ? 60 : 21 };
 }
 const icons: Record<string, typeof Boxes> = {
   Project: FolderGit2,
@@ -75,60 +67,60 @@ const icons: Record<string, typeof Boxes> = {
   Service: Layers3,
   Logic: Workflow,
 };
-const width = 206,
-  height = 86;
+const width = 220;
+function caption(block: Block) {
+  const { title, role } = block;
+  if (role === "API" && !/\bapi\b/i.test(title)) return title + " API";
+  if (role === "Interface" && !/\b(page|form|screen|panel|button|modal|view)\b/i.test(title))
+    return title + " screen";
+  if (role === "Service" && !/\b(service|client|provider|gateway)\b/i.test(title)) return title + " service";
+  return title;
+}
 
-function Tile({ data, selected }: NodeProps<{ block: Block; color: string }>) {
-  const { block: b, color } = data;
-  const Icon = b.feature
-    ? /auth|sign in|login/i.test(b.feature)
-      ? KeyRound
-      : /payment|donat/i.test(b.feature)
-        ? CreditCard
-        : /events?|calendar/i.test(b.feature)
-          ? CalendarDays
-          : /user|volunteer/i.test(b.feature)
-            ? Users
-            : /chat/i.test(b.feature)
-              ? MessageSquare
-              : /summar/i.test(b.feature)
-                ? FileText
-                : Boxes
-    : (icons[b.role] ?? FileCode2);
+function Tile({ data, selected }: NodeProps<{ block: Block; overview: boolean; height: number }>) {
+  const { block: b, overview, height } = data;
+  const topic = b.feature ? topics.find(([pattern]) => pattern.test(b.title)) : undefined;
+  const Icon = b.feature ? (topic?.[1] ?? Boxes) : FolderGit2;
+  const neutral = overview && !b.feature && b.role !== "Project";
+  const color = neutral
+    ? "#1e2126"
+    : b.feature
+      ? palette[topic?.[3] ?? (b.tint ?? 0) % palette.length]
+      : (colors[b.role] ?? "#272a31");
+  const role = neutral && b.role !== "Storage" ? "Module" : b.role;
+  const storage = role === "Storage";
+  const label = caption(b);
   return (
     <div
-      style={{
-        width,
-        height,
-        background: color,
-        ...shape(b.role),
-        boxShadow: selected || b.current ? "0 0 0 4px " + color + "50" : undefined,
-      }}
-      className="relative overflow-hidden text-white shadow-md"
+      title={[b.title, b.subtitle, ...(b.paths.length === 1 ? b.paths : [])].join(" · ")}
+      style={{ width, height }}
+      className="relative cursor-pointer text-white hover:brightness-125"
     >
-      {b.role === "Storage" && (
-        <div className="absolute -top-3 h-7 w-full rounded-[50%] border border-white/50 bg-white/15" />
-      )}
-      {b.role === "Interface" && (
-        <div className="absolute inset-x-0 top-0 h-3 bg-black/20 pl-3 text-xs leading-3 tracking-widest">
-          •••
-        </div>
-      )}
-      <div className="flex h-full items-center gap-2 px-5 pt-1">
-        <Icon className="shrink-0" size={22} />
-        <div className="min-w-0" title={b.paths.length === 1 ? b.paths[0] : b.title}>
-          <div className="truncate text-[10px] font-semibold uppercase tracking-wider text-white/90">
-            {b.step ? b.step + " · " : ""}
-            {roleNames[b.role] ?? b.role}
-          </div>
-          <div className="truncate text-[15px] font-bold">{b.title}</div>
-          <div className="truncate text-xs text-white/95">{b.subtitle}</div>
-        </div>
+      <div
+        className="absolute inset-0"
+        style={{ ...shape(role), background: selected ? "#93c5fd" : "#ffffff30" }}
+      />
+      <div
+        className="absolute inset-[1.5px] flex items-center justify-center gap-2 px-5 text-center font-semibold"
+        style={{
+          background: color,
+          ...shape(role),
+          paddingTop: storage ? 12 : 0,
+          fontSize: label.length > 19 ? 16 : 18,
+        }}
+      >
+        {storage && (
+          <div className="absolute inset-x-0 top-0 h-[32%] rounded-[50%] border-b border-white/15" />
+        )}
+        {(b.feature || b.role === "Project") && (
+          <Icon size={20} className="shrink-0" color={topic?.[2] ?? "#b9baff"} />
+        )}
+        <span className="line-clamp-2 break-words leading-tight [overflow-wrap:anywhere]">{label}</span>
       </div>
-      {[Position.Top, Position.Bottom, Position.Left, Position.Right].map((pos) => (
+      {[Position.Top, Position.Bottom].map((pos) => (
         <Handle
           key={pos}
-          type={pos === Position.Top || pos === Position.Left ? "target" : "source"}
+          type={pos === Position.Top ? "target" : "source"}
           id={pos}
           position={pos}
           style={{ opacity: 0 }}
@@ -220,25 +212,35 @@ function Layers({ model, onBlock, onArrow }: Actions) {
     </div>
   );
 }
-type WireData = { arrow: Arrow; show: boolean };
+type WireData = { arrow: Arrow; show: boolean; start: number; end: number; lane: number };
 function Wire(p: EdgeProps<WireData>) {
-  const { arrow, show } = p.data!;
-  const [path, lx, ly] = getBezierPath(p);
-  const label = arrow.label.length > 25 ? arrow.label.slice(0, 23) + "…" : arrow.label;
+  const { arrow, show, start, end, lane } = p.data!;
+  const x = p.sourceX + start,
+    y = p.sourceY - 3,
+    u = p.targetX + end,
+    v = p.targetY - 5;
+  const mid = y + (v - y) * lane;
+  const r = Math.min(10, Math.abs(u - x) / 2, Math.abs(mid - y) / 2, Math.abs(v - mid) / 2);
+  const d = Math.sign(u - x);
+  const path =
+    Math.abs(u - x) < 1
+      ? `M${x},${y} L${u},${v}`
+      : `M${x},${y} V${mid - r} Q${x},${mid} ${x + d * r},${mid} H${u - d * r} Q${u},${mid} ${u},${mid + r} V${v}`;
+  const label = arrow.label.length > 23 ? arrow.label.slice(0, 21) + "…" : arrow.label;
   return (
     <BaseEdge
       id={p.id}
       path={path}
       style={p.style}
       markerEnd={p.markerEnd}
-      interactionWidth={20}
+      interactionWidth={18}
       label={show || p.selected ? label : undefined}
-      labelX={lx}
-      labelY={ly}
-      labelStyle={{ fill: "#e0e7ff", fontSize: 12, fontWeight: 600 }}
-      labelBgStyle={{ fill: "#283451", fillOpacity: 1 }}
-      labelBgPadding={[6, 4]}
-      labelBgBorderRadius={5}
+      labelX={u}
+      labelY={y + (v - y) * (Math.abs(u - x) < 1 ? 0.5 : 0.68)}
+      labelStyle={{ fill: "#9ccffc", fontSize: 16, fontWeight: 600 }}
+      labelBgStyle={{ fill: "#03111c", stroke: "#214566", strokeWidth: 1.2, fillOpacity: 1 }}
+      labelBgPadding={[14, 7]}
+      labelBgBorderRadius={20}
     />
   );
 }
@@ -247,48 +249,79 @@ const edgeTypes = { wire: Wire };
 
 function layout(model: Diagram) {
   const nodes: Node[] = [];
-  const places = new Map<string, { id: string; row: number }>();
+  const places = new Map<string, { id: string; x: number; row: number }>();
+  const overview = model.rows[0]?.blocks[0]?.role === "Project";
+  const leaves = model.rows.at(-1)?.blocks.length ?? 0;
+  const step = overview ? 260 : 280;
+  let y = 0;
   model.rows.forEach(({ blocks }, row) => {
-    const y = row * 172;
+    const height = overview ? 84 : blocks.some((b) => b.role === "Storage") ? 88 : 60;
     blocks.forEach((block, col) => {
       const id = "tile-" + row + "-" + col;
-      places.set(block.id, { id, row });
-      const color =
-        block.role === "Feature"
-          ? palette[(block.tint ?? col) % palette.length]
-          : (colors[block.role] ?? "#64748b");
+      // Keep the main path over the leftmost branch on wide forks.
+      const x =
+        !overview && leaves >= 3 && blocks.length === 1
+          ? (-(leaves - 1) * step) / 2 + width / 4
+          : (col - (blocks.length - 1) / 2) * step;
+      places.set(block.id, { id, x, row });
       nodes.push({
         id,
         type: "tile",
-        position: { x: (col - (blocks.length - 1) / 2) * 264 - width / 2, y },
-        data: { block, color },
-        ariaLabel: block.title + " · " + block.subtitle,
+        position: { x: x - width / 2, y },
+        data: { block, overview, height },
+        ariaLabel: caption(block) + " · " + block.subtitle,
         draggable: true,
         zIndex: 2,
       });
     });
+    y += height + (overview ? 108 : row === model.rows.length - 2 && leaves > 1 ? 166 : 134);
   });
+  const center = (id: string) => places.get(id)!.x;
+  // Reuse a horizontal track only when the two spans are disjoint.
+  const tracks = new Map<number, [number, number][][]>();
   const edges: Edge<WireData>[] = model.arrows.map((arrow, i) => {
     const a = places.get(arrow.from)!,
       b = places.get(arrow.to)!;
-    const color = arrow.inferred ? "#e69c38" : arrow.active ? "#818cf8" : "#8494b0";
+    const outgoing = model.arrows
+      .filter((e) => e.from === arrow.from)
+      .sort((l, r) => center(l.to) - center(r.to));
+    const incoming = model.arrows
+      .filter((e) => e.to === arrow.to)
+      .sort((l, r) => center(l.from) - center(r.from));
+    const port = (list: Arrow[]) => width * 0.8 * ((list.indexOf(arrow) + 1) / (list.length + 1) - 0.5);
+    const start = port(outgoing),
+      end = port(incoming);
+    const right = b.x + end > a.x + start;
+    const order = right ? outgoing.length - 1 - outgoing.indexOf(arrow) : outgoing.indexOf(arrow);
+    let lane = 0.15 + (0.28 * order) / Math.max(1, outgoing.length - 1);
+    if (overview) {
+      const row = a.row;
+      const lanes = tracks.get(row) ?? [];
+      const left = Math.min(a.x + start, b.x + end),
+        high = Math.max(a.x + start, b.x + end);
+      let track = lanes.findIndex((spans) => spans.every(([l, h]) => high + 16 < l || left > h + 16));
+      if (track < 0) {
+        track = lanes.length;
+        lanes.push([]);
+      }
+      lanes[track].push([left, high]);
+      tracks.set(row, lanes);
+      lane = 0.19 + (0.62 * track) / Math.max(4, track + 1);
+    }
+    const color = "#98999d";
     return {
       id: "wire-" + i,
       source: a.id,
       target: b.id,
       type: "wire",
-      data: { arrow, show: model.arrows.filter((e) => e.label).length <= 7 },
+      data: { arrow, show: !overview, start, end, lane },
       sourceHandle: Position.Bottom,
       targetHandle: Position.Top,
       ariaLabel: arrow.label || "Suggested feature",
       focusable: !!arrow.links.length,
       selectable: !!arrow.links.length,
-      style: {
-        stroke: color,
-        strokeWidth: arrow.active ? 3 : 1.7,
-        strokeDasharray: arrow.inferred ? "6 5" : undefined,
-      },
-      markerEnd: { type: MarkerType.ArrowClosed, color, width: 17, height: 17 },
+      style: { stroke: color, strokeWidth: 1.6, strokeDasharray: arrow.inferred ? "6 4" : undefined },
+      markerEnd: { type: MarkerType.Arrow, color, width: 13, height: 13 },
     };
   });
   return { nodes, edges };
@@ -301,6 +334,7 @@ function Network({ model, onBlock, onArrow }: Actions) {
   const { nodes, edges } = useMemo(() => layout(model), [model]);
   return (
     <ReactFlow
+      style={{ background: "#181818" }}
       onKeyDownCapture={(event) => {
         if (event.key !== "Enter" || !(event.target instanceof Element)) return;
         const id = event.target.closest(".react-flow__node, .react-flow__edge")?.getAttribute("data-id");
@@ -319,7 +353,7 @@ function Network({ model, onBlock, onArrow }: Actions) {
       nodeTypes={nodeTypes}
       edgeTypes={edgeTypes}
       fitView
-      fitViewOptions={{ padding: 0.16, maxZoom: 1.15 }}
+      fitViewOptions={{ padding: 0.11, maxZoom: 1.25 }}
       minZoom={0.18}
       maxZoom={2.5}
       nodesConnectable={false}
@@ -331,7 +365,6 @@ function Network({ model, onBlock, onArrow }: Actions) {
         if (e.data.arrow.links.length) onArrow(e.data.arrow);
       }}
     >
-      <Background color="#64748b55" gap={22} size={1.2} />
       <Controls showInteractive={false} className="max-sm:!m-1 max-sm:!flex max-sm:!flex-row" />
     </ReactFlow>
   );
