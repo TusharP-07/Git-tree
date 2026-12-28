@@ -84,13 +84,25 @@ export function inspectSource(path: string, content: string, extension: string):
     const binding = bindings.get(local);
     const methodName = member?.name.text;
     const line = call.getSourceFile().getLineAndCharacterOfPosition(call.getStart()).line + 1;
-    if (binding && !shadowed.has(local) && (methodName ? binding.symbol === "*" : binding.symbol !== "*")) {
-      const name = methodName ?? (binding.symbol === "default" ? local : binding.symbol);
+    if (binding && !shadowed.has(local) && (methodName || binding.symbol !== "*")) {
+      const name = methodName
+        ? binding.symbol === "*"
+          ? methodName
+          : local + "." + methodName
+        : binding.symbol === "default"
+          ? local
+          : binding.symbol;
       if (name.length <= 100) add(result.calls, { name, spec: binding.spec, line });
     }
     const arg = call.arguments[0];
-    if (!arg || !ts.isStringLiteralLike(arg)) continue;
-    const path = route(arg.text);
+    // A variable query leaves the route static. Never infer a path with variable segments.
+    if (!arg) continue;
+    const url = ts.isStringLiteralLike(arg)
+      ? arg.text
+      : ts.isTemplateExpression(arg) && /[?#]/.test(arg.head.text)
+        ? arg.head.text
+        : "";
+    const path = route(url);
     if (!path) continue;
     if (local === "fetch" && !member && !binding && !shadowed.has(local)) {
       const options = call.arguments[1];

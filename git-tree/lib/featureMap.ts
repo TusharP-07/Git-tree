@@ -27,7 +27,14 @@ const topics: [RegExp, string][] = [
 ];
 
 function labels(path: string) {
-  const words = path
+  // Ignore workspace prefixes like "git-tree/" when naming individual files.
+  const relevant =
+    path.match(
+      /(?:^|\/)(?:features|modules|api|pages|components|routes|controllers|views|app|src|lib)\/(.+)$/,
+    )?.[1] ??
+    path.split("/").pop() ??
+    "";
+  const words = relevant
     .replace(/([a-z])([A-Z])/g, "$1 $2")
     .toLowerCase()
     .split(/[^a-z0-9]+/);

@@ -73,7 +73,7 @@ export async function analyzeDependencies(
   const analysis = await mapWithConcurrency(selected, async file => {
     const extension = extensionOf(file.path);
     // Classification is path-dependent, so include the path as well as the immutable blob SHA.
-    const key = `v6:parsed-imports:${owner}:${repo}:${file.sha}:${encodeURIComponent(file.path)}`;
+    const key = `v7:parsed-imports:${owner}:${repo}:${file.sha}:${encodeURIComponent(file.path)}`;
     try {
       let parsed = await readPublicCache<ParsedFile>(key, token);
       if (!parsed) {

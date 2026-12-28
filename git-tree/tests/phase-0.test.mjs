@@ -272,3 +272,20 @@ test("API links and imported calls reuse the pinned scan without changing compar
   assert.deepEqual(result.edges,[{source:"Payment.tsx",target:"store.ts"}]);
   assert.equal(result.connections[1].http[0].handlerLine,1);
 });
+
+test("workspace prefix and a sign-in hook do not own the summary feature",()=>{
+  const {featureMap}=load("lib/featureMap.ts");
+  const {inspectSource}=load("lib/relationships.ts");
+  const path="git-tree/components/SidePanel.tsx";
+  const signals=inspectSource(path,"import {useSession} from 'next-auth/react'; useSession(); fetch(`/api/summary?q=${query}`,{method:'POST'}); fetch(`/api/${id}`);","tsx");
+  assert.deepEqual(featureMap([{path,signals,imports:[]}]).profiles[path].direct,["Summaries"]);
+  assert.equal(signals.requests.length,1);
+});
+
+test("imported storage client and Axios request identify calls without sending payloads",()=>{
+  const {inspectSource}=load("lib/relationships.ts");
+  const signals=inspectSource("store.ts","import {redis} from './cache'; import client from 'axios'; redis.get('secret'); client.post('/api/checkout',{password:'secret'});","ts");
+  assert.equal(signals.calls[0].name,"redis.get");
+  assert.equal(signals.requests[0].method,"POST");
+  assert.ok(!JSON.stringify(signals).includes("secret"));
+});
