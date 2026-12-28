@@ -20,6 +20,8 @@ import {
   type Block,
 } from "@/lib/diagrams";
 import { DecisionMap, Impact } from "./BehaviorPanel";
+import ProjectTour from "./ProjectTour";
+import { featureSummary } from "@/lib/projectTour";
 import DiagramCanvas from "./DiagramCanvas";
 import GraphCanvas from "./GraphCanvas";
 
@@ -82,6 +84,7 @@ export default function DependencyExplorer({
   businessFocus,
   onNodeClick,
 }: Props) {
+  const [tour, setTour] = useState(false);
   const [showChecks, setShowChecks] = useState(false);
   const [pageSize, setPageSize] = useState(PAGE);
   const [offset, setOffset] = useState(0);
@@ -100,6 +103,7 @@ export default function DependencyExplorer({
     };
   }, []);
   function reset() {
+    setTour(false);
     setShowChecks(false);
     setSelection(undefined);
     setOffset(0);
@@ -193,7 +197,8 @@ export default function DependencyExplorer({
     return path.flatMap(file => (files.get(file)?.decisions ?? []).map(check => ({ ...check, file })));
   }, [nodes, path, visible]);
   const decisionsOpen = showChecks && checks.length > 0;
-  const canPage = !decisionsOpen && model && model.total > pageSize;
+  const touring = tour && visible === "Features";
+  const canPage = !touring && !decisionsOpen && model && model.total > pageSize;
   const overview = visible === "Features" && group === "all" && groups.length > 0;
   const architecture = visible === "Architecture" || (visible === "Features" && !overview && !selected);
   return (
@@ -228,7 +233,7 @@ export default function DependencyExplorer({
             className={control + " max-w-full"}
             aria-label="Filter every view by feature or role"
             value={group}
-            onChange={(e) => select(e.target.value)}
+            onChange={(e) => { select(e.target.value); setTour(touring); }}
           >
             <option value="all">All files</option>
             <optgroup label="Suggested features">
@@ -281,7 +286,7 @@ export default function DependencyExplorer({
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-2 dark:border-white/10">
                 <div className="min-w-0">
                   <h3 className="font-semibold">
-                    {overview
+                    {touring ? "Project tour" : overview
                       ? "What does this project do?"
                       : architecture
                         ? "How the layers connect"
@@ -289,8 +294,8 @@ export default function DependencyExplorer({
                           ? decisionsOpen ? "What happens at this check?" : "How does this work?"
                           : selected?.name}
                   </h3>
-                  <p className={muted + " break-all"}>
-                    {overview
+                  <p className={muted + " break-words"}>
+                    {selected && visible === "Features" ? featureSummary(selected.name, examples.get(selected.name)) : touring ? "Follow one example or choose a feature from the filter." : overview
                       ? "Select a suggested feature to explore its files. Lower nodes show example dependencies."
                       : architecture
                         ? "Select a layer for its files or a connection for evidence. Layer roles are estimates."
@@ -300,6 +305,12 @@ export default function DependencyExplorer({
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                  {visible === "Features" && (
+                    <button className={touring ? control : accent} aria-pressed={touring}
+                      onClick={() => { setSelection(undefined); setTour(value => !value); }}>
+                      {touring ? "Back to map" : "Project tour"}
+                    </button>
+                  )}
                   {canPage && (
                     <>
                       <button
@@ -339,11 +350,11 @@ export default function DependencyExplorer({
                     </button>
                   )}
                   {group !== "all" && (
-                    <button className={control} onClick={() => select("all")}>
+                    <button className={control} onClick={() => { select("all"); setTour(touring); }}>
                       Clear filter
                     </button>
                   )}
-                  {visible === "Features" && !overview && (
+                  {visible === "Features" && !overview && !touring && (
                     <button className={accent} onClick={() => switchTo("Flow")}>
                       Explore flow
                     </button>
@@ -364,7 +375,10 @@ export default function DependencyExplorer({
               </div>
               <div className="relative flex min-h-0 flex-1 bg-slate-50 dark:bg-[#0c1426]">
                 <div className="relative min-w-0 flex-1">
-                  {decisionsOpen ? <DecisionMap checks={checks} onFile={onNodeClick} /> : model && (
+                  {touring ? (
+                    <ProjectTour scope={scope} name={selected?.name ?? repo} onFile={onNodeClick}
+                      onFlow={files => trace(files, false)} />
+                  ) : decisionsOpen ? <DecisionMap checks={checks} onFile={onNodeClick} /> : model && (
                     <DiagramCanvas
                       key={diagramKey}
                       model={model}
@@ -459,7 +473,7 @@ export default function DependencyExplorer({
                   </span>
                 </div>
               )}
-              {!architecture && !decisionsOpen && (
+              {!touring && !architecture && !decisionsOpen && (
                 <div
                   className={
                     muted + " flex flex-wrap gap-x-5 border-t border-slate-200 px-4 py-1 dark:border-white/10"
