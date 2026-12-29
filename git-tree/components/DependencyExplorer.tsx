@@ -20,13 +20,16 @@ import {
   type Block,
 } from "@/lib/diagrams";
 import { DecisionMap, Impact } from "./BehaviorPanel";
-import ArchitectureInsights from "./ArchitectureInsights";
-import Simulator from "./Simulator";
+import dynamic from "next/dynamic";
 import { indexScan } from "@/lib/simulation";
-import ProjectTour from "./ProjectTour";
 import { featureSummary } from "@/lib/projectTour";
 import DiagramCanvas from "./DiagramCanvas";
 import GraphCanvas from "./GraphCanvas";
+
+const loading = () => <p className="p-3 text-sm" role="status">Loading view…</p>;
+const ArchitectureInsights = dynamic(() => import("./ArchitectureInsights"), { loading });
+const Simulator = dynamic(() => import("./Simulator"), { loading });
+const ProjectTour = dynamic(() => import("./ProjectTour"), { loading });
 
 const views = [
   ["Features", Boxes],
@@ -125,13 +128,14 @@ export default function DependencyExplorer({
   const [group, setGroup] = useState("all");
   const [expand, setExpand] = useState(true);
   const [trail, setTrail] = useState<string[]>([]);
+  const links = useMemo(() => edges.map(edge => edge.data.connection as Connection), [edges]);
   const examples = useMemo(
     () =>
       featureExamples(
         nodes,
-        edges.map((e) => e.data.connection),
+        links,
       ),
-    [nodes, edges],
+    [nodes, links],
   );
   const groups = useMemo(() => featureGroups(nodes), [nodes]);
   const roles = useMemo(() => [...new Set(nodes.flatMap((n) => n.data.profile?.role ?? []))].sort(), [nodes]);
@@ -139,10 +143,10 @@ export default function DependencyExplorer({
     () =>
       scopeGraph(
         nodes,
-        edges.map((e) => e.data.connection),
+        links,
         group,
       ),
-    [nodes, edges, group],
+    [nodes, links, group],
   );
   const select = (name: string) => {
     reset();
@@ -164,7 +168,7 @@ export default function DependencyExplorer({
   const inspecting = visible === "Architecture" && insights;
   const selected = groups.find((g) => g.name === group);
   const model = useMemo(() => {
-    if (visible === "Files" || visible === "Simulate") return null;
+    if (inspecting || visible === "Files" || visible === "Simulate") return null;
     if (visible === "Architecture" || (visible === "Features" && group !== "all" && !selected))
       return architectureDiagram(scope);
     if (visible === "Flow") return flowDiagram(scope, path, offset, pageSize);
@@ -172,13 +176,13 @@ export default function DependencyExplorer({
     return featureDiagram(
       repo,
       nodes,
-      edges.map((edge) => edge.data.connection),
+      links,
       selected ? [selected] : groups,
       offset,
       pageSize,
       selected ? groups.indexOf(selected) : offset,
     );
-  }, [visible, group, selected, scope, path, offset, pageSize, groups, repo, nodes, edges]);
+  }, [visible, group, selected, scope, path, offset, pageSize, groups, repo, nodes, links, inspecting]);
   const diagramKey = JSON.stringify([visible, group, offset, pageSize, path, !!selection]);
   function visit(block: Block) {
     if (block.feature) {
@@ -200,7 +204,6 @@ export default function DependencyExplorer({
   const activeSelection = businessOpen ? undefined : selection;
   const fileList = activeSelection && "paths" in activeSelection ? activeSelection.paths : [];
   const evidence = activeSelection && "links" in activeSelection ? activeSelection.links : [];
-  const links = useMemo(() => edges.map(edge => edge.data.connection as Connection), [edges]);
   const scan = useMemo(() => indexScan(nodes, links), [nodes, links]);
   const simulateFile = (file: string) => {
     setCandidate(file);
