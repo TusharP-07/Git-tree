@@ -11,6 +11,7 @@ import ReactFlow, {
 } from "reactflow";
 import "reactflow/dist/style.css";
 import { Maximize2, Move, RotateCcw, SlidersHorizontal, ZoomIn, ZoomOut } from "lucide-react";
+import { ExportMenu } from "./ExportMenu";
 import FileNode from "./FileNode";
 import type { FileNodeData } from "@/types";
 import { layoutGraph, layoutTree } from "@/lib/layoutGraph";
@@ -20,6 +21,7 @@ import type { Connection } from "@/lib/featureMap";
 import type { BusinessFocus } from "./BusinessLens";
 
 interface GraphCanvasProps {
+  project: string;
   nodes: Node<FileNodeData>[];
   edges: Edge[];
   mode: "tree" | "dependency";
@@ -30,7 +32,7 @@ interface GraphCanvasProps {
 
 const nodeTypes = { fileNode: FileNode };
 
-export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, activeFeature = "all", businessFocus }: GraphCanvasProps) {
+export default memo(function GraphCanvas({ project, nodes, edges, mode, onNodeClick, activeFeature = "all", businessFocus }: GraphCanvasProps) {
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
   const [hiddenExtensions, setHiddenExtensions] = useState<Set<string>>(new Set());
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
@@ -278,7 +280,11 @@ export default memo(function GraphCanvas({ nodes, edges, mode, onNodeClick, acti
             {focusedIds && <p className="basis-full text-[11px]" role="status">{focusedIds.size} matching files · Faded files are direct neighbors.</p>}
           </div>
         )}
-        <div className="mt-2 flex gap-1 border-t border-slate-200 pt-2 dark:border-white/10">
+        <ExportMenu full={{ project, mode, nodes, edges }} current={() => ({
+          project, mode, edges: displayedEdges,
+          nodes: flowRef.current?.getNodes() ?? displayedNodes,
+        })} />
+        <div className="mt-2 flex flex-wrap gap-1 border-t border-slate-200 pt-2 dark:border-white/10">
           <button type="button" onClick={() => flowRef.current?.zoomIn({ duration: 200 })} aria-label="Zoom in" title="Zoom in" className="rounded-md bg-slate-100 p-1.5 text-slate-700 hover:bg-slate-200 dark:bg-white/10 dark:text-slate-200"><ZoomIn size={14} /></button>
           <button type="button" onClick={() => flowRef.current?.zoomOut({ duration: 200 })} aria-label="Zoom out" title="Zoom out" className="rounded-md bg-slate-100 p-1.5 text-slate-700 hover:bg-slate-200 dark:bg-white/10 dark:text-slate-200"><ZoomOut size={14} /></button>
           <button type="button" onClick={() => flowRef.current?.fitView({ padding: 0.25, duration: 300 })} aria-label="Fit graph to view" title="Fit graph to view" className="rounded-md bg-slate-100 p-1.5 text-slate-700 hover:bg-slate-200 dark:bg-white/10 dark:text-slate-200"><Maximize2 size={14} /></button>

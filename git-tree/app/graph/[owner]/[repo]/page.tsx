@@ -205,8 +205,8 @@ function RepositoryWorkspace({ owner, repo, initialRef, after, selectionLabel, o
           return <div key={view} inert={view !== mode}
             className={view === mode ? "relative h-full motion-safe:animate-in motion-safe:fade-in duration-200" : "invisible pointer-events-none absolute inset-0 opacity-0"}>
             {view === "tree" ?
-              <GraphCanvas nodes={loaded.nodes} edges={loaded.edges} mode="tree" onNodeClick={handleNodeClick} /> :
-              <DependencyExplorer onRequirements={(name, paths) => { setBusinessFocus(null); setBusinessFeature({ name, paths }); setBusinessOpen(true); }} repo={repo} nodes={loaded.nodes} edges={loaded.edges} businessOpen={businessOpen}
+              <GraphCanvas project={owner + "/" + repo + (revision ? "@" + revision.slice(0, 12) : "")} nodes={loaded.nodes} edges={loaded.edges} mode="tree" onNodeClick={handleNodeClick} /> :
+              <DependencyExplorer project={owner + "/" + repo + (revision ? "@" + revision.slice(0, 12) : "")} onRequirements={(name, paths) => { setBusinessFocus(null); setBusinessFeature({ name, paths }); setBusinessOpen(true); }} repo={repo} nodes={loaded.nodes} edges={loaded.edges} businessOpen={businessOpen}
                 businessFocus={businessFocus} onNodeClick={handleNodeClick} />}
           </div>;
         })}
