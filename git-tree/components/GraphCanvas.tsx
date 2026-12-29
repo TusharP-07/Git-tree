@@ -30,9 +30,14 @@ interface GraphCanvasProps {
   businessFocus?: BusinessFocus | null;
 }
 
+function motionDuration(ms: number) {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : ms;
+}
+
 const nodeTypes = { fileNode: FileNode };
 
 export default memo(function GraphCanvas({ project, nodes, edges, mode, onNodeClick, activeFeature = "all", businessFocus }: GraphCanvasProps) {
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
   const [hiddenExtensions, setHiddenExtensions] = useState<Set<string>>(new Set());
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
@@ -150,7 +155,7 @@ export default memo(function GraphCanvas({ project, nodes, edges, mode, onNodeCl
 
   useEffect(() => {
     if (isTreeView) return;
-    const frame = requestAnimationFrame(() => flowRef.current?.fitView({ padding: 0.3, duration: 200 }));
+    const frame = requestAnimationFrame(() => flowRef.current?.fitView({ padding: 0.3, duration: motionDuration(200) }));
     return () => cancelAnimationFrame(frame);
   }, [businessFocus, activeFeature, kind, isTreeView]);
 
@@ -205,7 +210,7 @@ export default memo(function GraphCanvas({ project, nodes, edges, mode, onNodeCl
   const resetLayout = useCallback(() => {
     flowRef.current?.setNodes(displayedNodes);
     setSelectedEdgeId(null);
-    requestAnimationFrame(() => flowRef.current?.fitView({ padding: 0.25, duration: 300 }));
+    requestAnimationFrame(() => flowRef.current?.fitView({ padding: 0.25, duration: motionDuration(300) }));
   }, [displayedNodes]);
   const handleEdgeClick = useCallback((_event: React.MouseEvent, edge: Edge) => {
     if (!isTreeView) setSelectedEdgeId(edge.id);
@@ -214,8 +219,14 @@ export default memo(function GraphCanvas({ project, nodes, edges, mode, onNodeCl
   const visibleExtensionCount = fileExtensions.filter((extension) => !hiddenExtensions.has(extension)).length;
   const filterKey = Array.from(hiddenExtensions).sort().join(",");
   return (
-    <div className="graph-surface h-full w-full overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl shadow-slate-950/5 dark:border-white/10 dark:bg-[#11172a] dark:shadow-black/30 [&_.react-flow__node.selected]:outline-2 [&_.react-flow__node.selected]:outline-indigo-600">
-      <div className="absolute left-4 top-4 z-10 max-sm:max-h-[45%] max-sm:overflow-y-auto max-w-[calc(100%-2rem)] rounded-xl border border-slate-200 bg-white/95 px-3 py-2 shadow-lg backdrop-blur dark:border-white/10 dark:bg-slate-900/95">
+    <div className="graph-surface relative h-full w-full overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl shadow-slate-950/5 dark:border-white/10 dark:bg-[#11172a] dark:shadow-black/30 [&_.react-flow__node.selected]:outline-2 [&_.react-flow__node.selected]:outline-indigo-600">
+      <div className="absolute left-4 top-4 z-10 max-h-[calc(100%-2rem)] overflow-auto overscroll-contain max-sm:max-h-[65%] max-sm:[&_button]:min-h-11 max-sm:[&_summary]:py-3 max-w-[calc(100%-2rem)] rounded-xl border border-slate-200 bg-white/95 px-3 py-2 shadow-lg backdrop-blur dark:border-white/10 dark:bg-slate-900/95">
+        <button type="button" className="flex items-center gap-2 text-sm font-semibold sm:hidden"
+          aria-expanded={toolsOpen} onClick={() => setToolsOpen(open => !open)}>
+          <SlidersHorizontal size={16} aria-hidden="true" />
+          {toolsOpen ? "Hide controls" : "Controls & export"}
+        </button>
+        <div className={toolsOpen ? "" : "max-sm:hidden"}>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
           <div>
             <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">{isTreeView ? "Folder-first view" : "Dependency view"}</p>
@@ -285,12 +296,13 @@ export default memo(function GraphCanvas({ project, nodes, edges, mode, onNodeCl
           nodes: flowRef.current?.getNodes() ?? displayedNodes,
         })} />
         <div className="mt-2 flex flex-wrap gap-1 border-t border-slate-200 pt-2 dark:border-white/10">
-          <button type="button" onClick={() => flowRef.current?.zoomIn({ duration: 200 })} aria-label="Zoom in" title="Zoom in" className="rounded-md bg-slate-100 p-1.5 text-slate-700 hover:bg-slate-200 dark:bg-white/10 dark:text-slate-200"><ZoomIn size={14} /></button>
-          <button type="button" onClick={() => flowRef.current?.zoomOut({ duration: 200 })} aria-label="Zoom out" title="Zoom out" className="rounded-md bg-slate-100 p-1.5 text-slate-700 hover:bg-slate-200 dark:bg-white/10 dark:text-slate-200"><ZoomOut size={14} /></button>
-          <button type="button" onClick={() => flowRef.current?.fitView({ padding: 0.25, duration: 300 })} aria-label="Fit graph to view" title="Fit graph to view" className="rounded-md bg-slate-100 p-1.5 text-slate-700 hover:bg-slate-200 dark:bg-white/10 dark:text-slate-200"><Maximize2 size={14} /></button>
-          <button type="button" onClick={resetLayout} aria-label="Reset node layout" title="Reset node layout" className="rounded-md bg-slate-100 p-1.5 text-slate-700 hover:bg-slate-200 dark:bg-white/10 dark:text-slate-200"><RotateCcw size={14} /></button>
+          <button type="button" onClick={() => flowRef.current?.zoomIn({ duration: motionDuration(200) })} aria-label="Zoom in" title="Zoom in" className="rounded-md max-sm:min-w-11 bg-slate-100 p-1.5 text-slate-700 hover:bg-slate-200 dark:bg-white/10 dark:text-slate-200"><ZoomIn size={14} /></button>
+          <button type="button" onClick={() => flowRef.current?.zoomOut({ duration: motionDuration(200) })} aria-label="Zoom out" title="Zoom out" className="rounded-md max-sm:min-w-11 bg-slate-100 p-1.5 text-slate-700 hover:bg-slate-200 dark:bg-white/10 dark:text-slate-200"><ZoomOut size={14} /></button>
+          <button type="button" onClick={() => flowRef.current?.fitView({ padding: 0.25, duration: motionDuration(300) })} aria-label="Fit graph to view" title="Fit graph to view" className="rounded-md max-sm:min-w-11 bg-slate-100 p-1.5 text-slate-700 hover:bg-slate-200 dark:bg-white/10 dark:text-slate-200"><Maximize2 size={14} /></button>
+          <button type="button" onClick={resetLayout} aria-label="Reset node layout" title="Reset node layout" className="rounded-md max-sm:min-w-11 bg-slate-100 p-1.5 text-slate-700 hover:bg-slate-200 dark:bg-white/10 dark:text-slate-200"><RotateCcw size={14} /></button>
           {displayedNodes.length > 500 && <span className="self-center text-[10px] text-slate-500" title="Minimap is disabled for large graphs to reduce rendering work">Large graph · minimap off</span>}
           <span className="ml-1 inline-flex items-center gap-1 text-[10px] text-slate-500 dark:text-slate-400"><Move size={12} /> Drag nodes to arrange them</span>
+        </div>
         </div>
       </div>
       {!isTreeView && displayedEdges.length === 0 && (
@@ -321,7 +333,7 @@ export default memo(function GraphCanvas({ project, nodes, edges, mode, onNodeCl
         minZoom={0.1}
       >
         <Background color="var(--graph-grid)" gap={20} size={1} />
-        {displayedNodes.length <= 500 && <MiniMap maskColor="var(--graph-minimap-mask)" />}
+        {displayedNodes.length <= 500 && <MiniMap className="max-sm:!hidden" maskColor="var(--graph-minimap-mask)" />}
       </ReactFlow>
     </div>
   );

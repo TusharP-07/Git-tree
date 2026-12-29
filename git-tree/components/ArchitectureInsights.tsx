@@ -4,6 +4,7 @@ import { architectureInsights } from "@/lib/architectureInsights";
 import type { Scan } from "@/lib/simulation";
 
 type Props = { scan: Scan; onSimulate: (file: string) => void; onFile: (file: string) => void };
+const count = (n: number, noun: string) => n + " " + noun + (n === 1 ? "" : "s");
 const card = "space-y-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-white/10 dark:bg-[#151e33]";
 const muted = "text-xs leading-relaxed text-slate-600 dark:text-slate-300";
 const action = "shrink-0 rounded-lg border border-indigo-400/50 px-3 py-1.5 text-xs font-semibold hover:bg-indigo-500/10";
@@ -13,12 +14,12 @@ export default function ArchitectureInsights({ scan, onSimulate, onFile }: Props
   return (
     <section aria-label="Architecture insights" className="h-full space-y-3 overflow-auto p-3 sm:p-5">
       <p className={muted}>
-        {stats.files} files · {stats.imports} import links across this scan. Possible API matches are excluded.
+        {count(stats.files, "file")} · {count(stats.imports, "import link")} across this scan. Possible API matches are excluded.
         Missing files and dynamic imports can hide connections.
       </p>
       <div className={card}>
         <h4 className="flex items-center gap-2 font-semibold">
-          <Repeat2 className="text-amber-500" size={18} /> Circular imports · {stats.cycles.length} groups
+          <Repeat2 className="text-amber-500" size={18} /> Circular imports · {count(stats.cycles.length, "group")}
         </h4>
         {!stats.cycles.length ? <p className={muted}>No circular imports found in the scanned files.</p> : <>
           <p className={muted}>Each arrow means “imports”. A loop can make initialization order matter.
@@ -72,7 +73,7 @@ export default function ArchitectureInsights({ scan, onSimulate, onFile }: Props
                   <div className={shared ? "h-full bg-emerald-500" : "h-full bg-indigo-500"}
                     style={{width: (100 * value / Math.max(1,stats.files-1)) + "%"}} />
                 </div>
-                <p className={muted}>{shared ? value + " callers in total" : value + " neighbors"} · {row.consumers.length} direct importers · {row.dependencies.length} imports</p>
+                <p className={muted}>{shared ? count(value, "caller") + " in total" : count(value, "neighbor")} · {count(row.consumers.length, "direct importer")} · {count(row.dependencies.length, "import")}</p>
                 {shared && row.features.length > 0 && <p className={muted}>Used by {row.features.join(", ")}</p>}
                 <details className="text-xs">
                   <summary className="cursor-pointer">Show direct links</summary>

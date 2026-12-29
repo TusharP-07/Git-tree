@@ -3,7 +3,7 @@ import "./globals.css";
 import SessionWrapper from "@/components/SessionWrapper";
 
 export const metadata: Metadata = {
-  title: "RepoGraph - Visualize Any GitHub Repository",
+  title: "Git-Tree | Explore GitHub repositories",
   description: "Generate interactive file and dependency graphs for any GitHub repo, with AI-powered file summaries.",
 };
 

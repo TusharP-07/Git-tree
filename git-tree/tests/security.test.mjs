@@ -19,7 +19,12 @@ test("browser session and sign-in JWT never receive the provider credential",asy
 });
 test("graph URLs never reach analytics or cross-origin referrers",async()=>{
  assert.doesNotMatch(read("app/layout.tsx"),/Analytics|vercel\/analytics/);
- const headers=(await load("next.config.ts").default.headers())[0];
+ const config=load("next.config.ts").default;
+ const [headers,api]=await config.headers();
+ assert.equal(config.poweredByHeader,false);
+ assert.equal(api.source,"/api/:path*");
+ assert.ok(api.headers.some(h=>h.key==="Cache-Control" && h.value.includes("no-store")));
+ assert.ok(headers.headers.some(h=>h.key==="Content-Security-Policy" && h.value.includes("frame-ancestors 'none'")));
  assert.equal(headers.source,"/:path*");
  assert.ok(headers.headers.some(h=>h.key==="Referrer-Policy"&&h.value==="no-referrer"));
 });
