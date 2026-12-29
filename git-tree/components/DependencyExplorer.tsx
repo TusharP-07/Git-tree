@@ -72,6 +72,7 @@ function explain(link: Connection, role?: string) {
 
 type Props = {
   onRequirements: (name: string, files: string[]) => void;
+  project: string;
   repo: string;
   nodes: Node<FileNodeData>[];
   edges: Edge[];
@@ -81,6 +82,7 @@ type Props = {
 };
 export default function DependencyExplorer({
   onRequirements,
+  project,
   repo,
   nodes,
   edges,
@@ -295,7 +297,7 @@ export default function DependencyExplorer({
         </div>
       ) : visible === "Files" ? (
         <div className="relative min-h-0 flex-1">
-          <GraphCanvas
+          <GraphCanvas project={project}
             nodes={nodes}
             edges={edges}
             mode="dependency"

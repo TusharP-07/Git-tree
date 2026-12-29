@@ -528,3 +528,31 @@ test("diamond dependencies count each caller once without reporting a cycle",()=
   assert.equal(result.shared[0].affected,3);
   assert.equal(architectureInsights(indexScan([],[])).imports,0);
 });
+
+test("diagram keeps dragged coordinates, escapes labels and omits missing endpoints", () => {
+  const { diagram } = load("lib/diagramExport.ts");
+  const nodes = ["<script>&", "b"].map((id,i) => ({ id, data:{label:id, fullPath:id}, position:{x:i*750-400,y:0} }));
+  const {svg,width} = diagram({project:"A&B", mode:"dependency", nodes, edges:[
+    {source:nodes[0].id,target:"b", data:{connection:{http:[{}]}}},
+    {source:"unknown",target:"b"}
+  ]});
+  assert.ok(width > 910);
+  assert.match(svg, /translate\(-400 0\)/);
+  assert.match(svg, /&lt;script&gt;&amp;/);
+  assert.match(svg, /A&amp;B/);
+  assert.doesNotMatch(svg, /<script>/);
+  assert.equal(svg.match(/marker-end/g).length, 1);
+  assert.match(svg, /stroke-dasharray/);
+  assert.throws(() => diagram({nodes:[]}), /No files/);
+});
+
+test("report uses scan inventory and real cycles without including file contents", () => {
+  const { projectReport } = load("lib/diagramExport.ts");
+  const nodes = ["a","b"].map(id=>({id,data:{fileType:"blob",extension:"ts",fullPath:id,content:"private"}}));
+  const edges = ["ab","ba"].map(([source,target])=>({data:{connection:{source,target,http:[],imported:true}}}));
+  const report = projectReport({project:"sample", nodes, edges, mode:"dependency"});
+  assert.match(report,/Circular groups: 1/);
+  assert.match(report,/ts: 2/);
+  assert.doesNotMatch(report,/private/);
+  assert.doesNotMatch(projectReport({project:"sample",nodes,edges:[],mode:"tree"}),/Circular groups/);
+});
