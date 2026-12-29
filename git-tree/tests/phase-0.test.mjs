@@ -476,3 +476,55 @@ test("summaries distinguish inferred requests, imports and unknown features",()=
   assert.match(featureSummary("Donations",{...example,http:[{method:"POST",path:"/api/donate"}]}),/may handle/);
   assert.match(featureSummary("Custom tools"),/No connection/);
 });
+
+test("simulation follows reverse paths through cycles, keeps real imports over API shortcuts and isolates endpoints",()=>{
+  const {indexScan,simulate}=load("lib/simulation.ts");
+  const files=[..."abcdefg"].map(id=>({id,data:{profile:{direct:[id]}}}));
+  const links=["ab","bc","cd","db","de","ab","xa","gf"].map(([source,target])=>({source,target,imported:true,http:[]}));
+  for(const [source,method] of [["a","GET"],["f","POST"]])
+    links.push({source,target:"d",imported:false,http:[{method,path:"/api/pay"}]});
+  const scan=indexScan(files,links);
+  const change=simulate(scan,"d","edit");
+  assert.deepEqual(change.direct.map(x=>x.file),["c"]);
+  assert.deepEqual(change.indirect[1].path,["a","b","c","d"]);
+  assert.deepEqual(change.possible.map(x=>x.file),["f","g"]);
+  assert.deepEqual(change.features,["a","b","c","d","f","g"]);
+  const api=simulate(scan,"d","endpoint","POST /api/pay");
+  assert.deepEqual(api.paths,["d","f","g"]);
+  assert.deepEqual(api.direct,[]);
+  assert.deepEqual(simulate(scan,"g","remove").paths,["g"]);
+});
+
+test("unmatched requests never become definite callers",()=>{
+  const {indexScan,simulate}=load("lib/simulation.ts");
+  const scan=indexScan(["a","b"].map(id=>({id,data:{}})),[{source:"a",target:"b",imported:false,http:[]}]);
+  assert.deepEqual(simulate(scan,"b","remove").paths,["b"]);
+  assert.deepEqual(simulate(scan,"b","endpoint","GET /unknown").possible,[]);
+});
+
+test("architecture reports one real cycle per connected group and excludes possible requests",()=>{
+  const {indexScan}=load("lib/simulation.ts");
+  const {architectureInsights}=load("lib/architectureInsights.ts");
+  const files=[..."abcdefg"].map(id=>({id,data:{}}));
+  const links=["ac","cb","ba","cd","dc","ef","fe","ag","ag","gg","xa"].map(([source,target])=>({source,target,imported:true,http:[]}));
+  links.push({source:"g",target:"a",imported:false,http:[{}]});
+  const result=architectureInsights(indexScan(files,links));
+  assert.equal(result.imports,8);
+  assert.deepEqual(result.cycles.map(c=>c.members),[["a","b","c","d"],["e","f"]]);
+  assert.deepEqual(result.cycles[0].example,["a","c","b","a"]);
+  assert.equal(result.shared[0].file,"c");
+  assert.equal(result.shared[0].affected,3);
+  assert.equal(result.coupled[0].neighbors,3);
+});
+
+test("diamond dependencies count each caller once without reporting a cycle",()=>{
+  const {indexScan}=load("lib/simulation.ts");
+  const {architectureInsights}=load("lib/architectureInsights.ts");
+  const files=[..."abcd"].map(id=>({id,data:{profile:{direct:[id]}}}));
+  const links=["ab","ac","bd","cd"].map(([source,target])=>({source,target,imported:true,http:[]}));
+  const result=architectureInsights(indexScan(files,links));
+  assert.deepEqual(result.cycles,[]);
+  assert.deepEqual(result.shared[0].features,["b","c"]);
+  assert.equal(result.shared[0].affected,3);
+  assert.equal(architectureInsights(indexScan([],[])).imports,0);
+});
