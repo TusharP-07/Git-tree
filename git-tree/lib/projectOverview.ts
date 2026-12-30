@@ -58,7 +58,16 @@ export function outline(paths: string[], docs = "", pkg = ""): Overview {
     .filter((p): p is string => !!p).slice(0,4);
   const features: Feature[] = [];
   for (const [pattern,name,detail] of roles) {
-    const matches = source.filter(p => pattern.test(p)).slice(0,4);
+    // Match leaf names and exact folder names, not a shared repository prefix.
+    const matches = source.filter(path => {
+      const segments = path.split("/");
+      const leaf = segments.pop() ?? "";
+      if (pattern.test(leaf)) return true;
+      return segments.some(segment => {
+        const match = pattern.exec(segment);
+        return match ? match[0] === segment : pattern.test("/" + segment + "/");
+      });
+    }).slice(0,4);
     if (matches.length) features.push({ name, detail, paths: matches });
   }
   const steps = start.slice(0,3).map(path => {
