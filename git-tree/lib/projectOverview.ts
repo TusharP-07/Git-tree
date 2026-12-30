@@ -51,7 +51,7 @@ export function outline(paths: string[], docs = "", pkg = ""): Overview {
   } catch { /* A malformed manifest should not hide the tree. */ }
   const intro = docs.replace(/^\s*---\r?\n[\s\S]*?\n---\r?\n/, "")
     .replace(/~~~[\s\S]*?~~~|\x60{3}[\s\S]*?\x60{3}|<!--[\s\S]*?-->/g,"")
-    .split(/\r?\n\s*\r?\n/).map(p => p.split(/\r?\n/).filter(line => !/^\s*(#|!|\[!|<|[-*>|]|https?:)/.test(line)).join(" ")
+    .split(/\r?\n\s*\r?\n/).map(p => p.split(/\r?\n/).filter(line => line.replace(/!?\[[^\]]*\]\([^)]+\)/g,"").replace(/[\s·|•:-]/g,"").length > 0 && !/^\s*(#|!|\[!|<|[-*>|]|https?:)/.test(line)).join(" ")
       .replace(/\[([^\]]+)\]\([^)]+\)/g,"$1").replace(/[*_\x60]/g,"").trim())
     .find(p => p.length > 28 && !/^(npm |yarn |pip |git |pnpm )/.test(p));
   const start = [...new Set([paths.find(p => readme.test(p)), ...source.filter(p => entry.test(p)), paths.find(p => manifest.test(p)), source[0], paths[0]])]
