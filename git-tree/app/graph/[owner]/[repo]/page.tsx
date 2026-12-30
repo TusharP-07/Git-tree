@@ -14,7 +14,7 @@ import SnapshotPanel from "@/components/SnapshotPanel";
 import ProjectContext from "@/components/ProjectContext";
 import type { BusinessFocus } from "@/components/BusinessLens";
 import RevisionComparison from "@/components/RevisionComparison";
-import { ListChecks } from "lucide-react";
+import { ListChecks, Maximize, Minimize, SlidersHorizontal } from "lucide-react";
 import { buildTreeGraph } from "@/lib/buildTree";
 import type { FileNodeData, GitTreeItem } from "@/types";
 import type { Connection, Profile } from "@/lib/featureMap";
@@ -85,6 +85,38 @@ function RepositoryWorkspace({ owner, repo, initialRef, after, selectionLabel, o
 }) {
   const [revision, setRevision] = useState<string>();
   const [mode, setMode] = useState<"tree" | "dependency">("tree");
+  const [expanded, setExpanded] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const [fullscreenControls, setFullscreenControls] = useState(false);
+  const compact = expanded ? !fullscreenControls : collapsed;
+
+  useEffect(() => {
+    if (!expanded) return;
+    const sync = () => {
+      if (!document.fullscreenElement) setExpanded(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !document.fullscreenElement) setExpanded(false);
+    };
+    document.addEventListener("fullscreenchange", sync);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("fullscreenchange", sync);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [expanded]);
+
+  function toggleFullscreen() {
+    if (expanded) {
+      if (document.fullscreenElement) void document.exitFullscreen();
+      setExpanded(false);
+      return;
+    }
+    setFullscreenControls(false);
+    setExpanded(true);
+    // Keep the viewport layout even when native fullscreen is unavailable.
+    document.documentElement.requestFullscreen?.().catch(() => {});
+  }
   const [graphs, setGraphs] = useState<Partial<Record<"tree" | "dependency", { nodes: Node<FileNodeData>[]; edges: Edge[]; notice: string }>>>({});
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [isPanelOpen, setIsPanelOpen] = useState(false);
@@ -162,7 +194,8 @@ function RepositoryWorkspace({ owner, repo, initialRef, after, selectionLabel, o
   }, []);
 
   return (
-    <div className="flex h-dvh min-h-[42rem] flex-col bg-slate-50 dark:bg-[#090b14]">
+    <div data-compact={compact} className={`group/workspace flex h-dvh flex-col bg-slate-50 dark:bg-[#090b14] ${expanded ? "fixed inset-0 z-40" : compact ? "" : "min-h-[42rem]"}`}>
+      <div hidden={compact || expanded} className="shrink-0">
       <Navbar />
       <div className="shrink-0 flex flex-col gap-3 border-b border-slate-200/80 bg-white/60 px-4 py-4 backdrop-blur-xl sm:flex-row sm:items-center sm:justify-between sm:px-6 dark:border-white/10 dark:bg-[#0c1120]/70">
         <div className="min-w-0">
@@ -191,13 +224,26 @@ function RepositoryWorkspace({ owner, repo, initialRef, after, selectionLabel, o
           </button>
         </div>
       </div>
-      <div className="relative flex min-h-0 flex-1 flex-col p-3 sm:p-5">
+      </div>
+      <div className="flex shrink-0 items-center gap-2 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 sm:px-5 [&_button]:flex [&_button]:min-h-10 [&_button]:items-center [&_button]:gap-2 [&_button]:rounded-lg [&_button]:px-3">
+        <span className="mr-auto truncate">{repo} / {mode === "tree" ? "File tree" : "Dependencies"}</span>
+        <button type="button" aria-expanded={!compact} className="shrink-0 hover:bg-indigo-500/10"
+          onClick={() => expanded ? setFullscreenControls(!fullscreenControls) : setCollapsed(!collapsed)}>
+          <SlidersHorizontal size={16} />{compact ? "Show controls" : "Hide controls"}
+        </button>
+        <button type="button" onClick={toggleFullscreen} aria-label={expanded ? "Exit fullscreen" : "Fullscreen"}
+          className="shrink-0 bg-indigo-600 text-white hover:bg-indigo-500">
+          {expanded ? <Minimize size={16} /> : <Maximize size={16} />}
+          <span className="hidden sm:inline">{expanded ? "Exit fullscreen" : "Fullscreen"}</span>
+        </button>
+      </div>
+      <div className={`relative flex min-h-0 flex-1 flex-col ${expanded ? "p-1" : "px-3 pb-3 sm:px-5 sm:pb-5"}`}>
         {!graph && !error && <LoadingSpinner text={mode === "tree" ? "Building file tree…" : "Mapping dependencies…"} />}
         {error && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700 dark:border-rose-400/20 dark:bg-rose-500/10 dark:text-rose-200"><p>{error}</p><button type="button" onClick={retryGraph} className="rounded-lg border border-current px-3 py-1.5 font-semibold">Retry</button></div>}
         {graph?.notice && <p className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-300/20 dark:bg-amber-400/10 dark:text-amber-100">{graph.notice}</p>}
         <div className="relative flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
         {businessOpen && graphs.dependency && <BusinessLens feature={businessFeature} key={contextGeneration} owner={owner} repo={repo} paths={dependencyPaths} edges={graphs.dependency.edges.filter(edge => edge.data.connection.imported)} onFocus={setBusinessFocus} onClose={() => { setBusinessOpen(false); setBusinessFocus(null); }} onFile={handleNodeClick} />}
-        <div className="relative min-h-0 min-w-0 flex-1">
+        <div className={`relative min-w-0 flex-1 ${compact || expanded ? "min-h-0" : "min-h-[32rem] lg:min-h-0"}`}>
         {(["tree", "dependency"] as const).map(view => {
           const loaded = graphs[view];
           if (!loaded) return null;

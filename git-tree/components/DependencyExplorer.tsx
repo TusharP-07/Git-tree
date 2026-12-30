@@ -225,7 +225,7 @@ export default function DependencyExplorer({
       className="flex h-full min-h-0 flex-col gap-2 text-sm text-slate-800 dark:text-slate-100"
     >
       {!businessOpen && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 group-data-[compact=true]/workspace:hidden">
           <div
             role="group"
             aria-label="Explore dependencies"
@@ -320,7 +320,7 @@ export default function DependencyExplorer({
             </div>
           ) : (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-2 dark:border-white/10">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-2 dark:border-white/10 group-data-[compact=true]/workspace:hidden">
                 <div className="min-w-0">
                   <h3 className="font-semibold">
                     {touring ? "Project tour" : overview

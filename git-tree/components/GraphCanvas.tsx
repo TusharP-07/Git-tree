@@ -10,7 +10,7 @@ import ReactFlow, {
   type ReactFlowInstance,
 } from "reactflow";
 import "reactflow/dist/style.css";
-import { Maximize2, Move, RotateCcw, SlidersHorizontal, ZoomIn, ZoomOut } from "lucide-react";
+import { Map as MapIcon, Maximize2, RotateCcw, SlidersHorizontal, ZoomIn, ZoomOut } from "lucide-react";
 import { ExportMenu } from "./ExportMenu";
 import FileNode from "./FileNode";
 import type { FileNodeData } from "@/types";
@@ -38,6 +38,8 @@ const nodeTypes = { fileNode: FileNode };
 
 export default memo(function GraphCanvas({ project, nodes, edges, mode, onNodeClick, activeFeature = "all", businessFocus }: GraphCanvasProps) {
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [mapOpen, setMapOpen] = useState(false);
+  const mapLabel = mapOpen ? "Hide minimap" : "Show minimap";
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
   const [hiddenExtensions, setHiddenExtensions] = useState<Set<string>>(new Set());
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
@@ -220,13 +222,13 @@ export default memo(function GraphCanvas({ project, nodes, edges, mode, onNodeCl
   const filterKey = Array.from(hiddenExtensions).sort().join(",");
   return (
     <div className="graph-surface relative h-full w-full overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl shadow-slate-950/5 dark:border-white/10 dark:bg-[#11172a] dark:shadow-black/30 [&_.react-flow__node.selected]:outline-2 [&_.react-flow__node.selected]:outline-indigo-600">
-      <div className="absolute left-4 top-4 z-10 max-h-[calc(100%-2rem)] overflow-auto overscroll-contain max-sm:max-h-[65%] max-sm:[&_button]:min-h-11 max-sm:[&_summary]:py-3 max-w-[calc(100%-2rem)] rounded-xl border border-slate-200 bg-white/95 px-3 py-2 shadow-lg backdrop-blur dark:border-white/10 dark:bg-slate-900/95">
-        <button type="button" className="flex items-center gap-2 text-sm font-semibold sm:hidden"
+      <div className="group-data-[compact=true]/workspace:hidden absolute left-4 top-4 z-10 max-h-[calc(100%-2rem)] overflow-auto overscroll-contain max-sm:max-h-[65%] max-sm:[&_button]:min-h-11 max-sm:[&_summary]:py-3 max-w-[calc(100%-2rem)] rounded-xl border border-slate-200 bg-white/95 px-3 py-2 shadow-lg backdrop-blur dark:border-white/10 dark:bg-slate-900/95">
+        <button type="button" className="flex items-center gap-2 text-sm font-semibold text-indigo-700 dark:text-indigo-300"
           aria-expanded={toolsOpen} onClick={() => setToolsOpen(open => !open)}>
           <SlidersHorizontal size={16} aria-hidden="true" />
-          {toolsOpen ? "Hide controls" : "Controls & export"}
+          {toolsOpen ? "Hide filters" : isTreeView ? "File types & tools" : "Filters & tools"}
         </button>
-        <div className={toolsOpen ? "" : "max-sm:hidden"}>
+        <div hidden={!toolsOpen} className="mt-2">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
           <div>
             <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">{isTreeView ? "Folder-first view" : "Dependency view"}</p>
@@ -291,22 +293,28 @@ export default memo(function GraphCanvas({ project, nodes, edges, mode, onNodeCl
             {focusedIds && <p className="basis-full text-[11px]" role="status">{focusedIds.size} matching files · Faded files are direct neighbors.</p>}
           </div>
         )}
+        <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Drag nodes to arrange them.{displayedNodes.length > 500 && " Minimap disabled for large graphs."}</p>
         <ExportMenu full={{ project, mode, nodes, edges }} current={() => ({
           project, mode, edges: displayedEdges,
           nodes: flowRef.current?.getNodes() ?? displayedNodes,
         })} />
-        <div className="mt-2 flex flex-wrap gap-1 border-t border-slate-200 pt-2 dark:border-white/10">
+        </div>
+      </div>
+      <div className="absolute bottom-4 left-4 z-10 flex gap-1 rounded-xl border border-slate-200 bg-white/95 p-1 shadow-sm dark:border-white/10 dark:bg-slate-900/95 max-sm:[&_button]:min-h-11">
           <button type="button" onClick={() => flowRef.current?.zoomIn({ duration: motionDuration(200) })} aria-label="Zoom in" title="Zoom in" className="rounded-md max-sm:min-w-11 bg-slate-100 p-1.5 text-slate-700 hover:bg-slate-200 dark:bg-white/10 dark:text-slate-200"><ZoomIn size={14} /></button>
           <button type="button" onClick={() => flowRef.current?.zoomOut({ duration: motionDuration(200) })} aria-label="Zoom out" title="Zoom out" className="rounded-md max-sm:min-w-11 bg-slate-100 p-1.5 text-slate-700 hover:bg-slate-200 dark:bg-white/10 dark:text-slate-200"><ZoomOut size={14} /></button>
           <button type="button" onClick={() => flowRef.current?.fitView({ padding: 0.25, duration: motionDuration(300) })} aria-label="Fit graph to view" title="Fit graph to view" className="rounded-md max-sm:min-w-11 bg-slate-100 p-1.5 text-slate-700 hover:bg-slate-200 dark:bg-white/10 dark:text-slate-200"><Maximize2 size={14} /></button>
           <button type="button" onClick={resetLayout} aria-label="Reset node layout" title="Reset node layout" className="rounded-md max-sm:min-w-11 bg-slate-100 p-1.5 text-slate-700 hover:bg-slate-200 dark:bg-white/10 dark:text-slate-200"><RotateCcw size={14} /></button>
-          {displayedNodes.length > 500 && <span className="self-center text-[10px] text-slate-500" title="Minimap is disabled for large graphs to reduce rendering work">Large graph · minimap off</span>}
-          <span className="ml-1 inline-flex items-center gap-1 text-[10px] text-slate-500 dark:text-slate-400"><Move size={12} /> Drag nodes to arrange them</span>
-        </div>
-        </div>
+          {displayedNodes.length > 0 && displayedNodes.length <= 500 && (
+            <button type="button" onClick={() => setMapOpen(open => !open)}
+              aria-expanded={mapOpen} aria-label={mapLabel} title={mapLabel}
+              className="rounded-md bg-slate-100 p-1.5 text-slate-700 hover:bg-slate-200 aria-expanded:bg-indigo-600 aria-expanded:text-white max-sm:min-w-11 dark:bg-white/10 dark:text-slate-200 dark:aria-expanded:bg-indigo-500">
+              <MapIcon size={14} className="mx-auto" />
+            </button>
+          )}
       </div>
       {!isTreeView && displayedEdges.length === 0 && (
-        <p role="status" className="pointer-events-none absolute bottom-4 left-4 z-10 max-w-[calc(100%-2rem)] rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-700 dark:bg-slate-900 dark:text-slate-300">
+        <p role="status" className="pointer-events-none absolute bottom-20 left-4 z-10 max-w-[calc(100%-2rem)] rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-700 dark:bg-slate-900 dark:text-slate-300">
           {filteredNodes.length === 0
             ? businessFocus ? "No candidate files for this requirement in the analyzed graph." : "No matching files in this sample. Try All files."
             : "No matching connections here. Try all files or another connection type."}
@@ -333,7 +341,21 @@ export default memo(function GraphCanvas({ project, nodes, edges, mode, onNodeCl
         minZoom={0.1}
       >
         <Background color="var(--graph-grid)" gap={20} size={1} />
-        {displayedNodes.length <= 500 && <MiniMap className="max-sm:!hidden" maskColor="var(--graph-minimap-mask)" />}
+        {mapOpen && displayedNodes.length > 0 && displayedNodes.length <= 500 && (
+          <MiniMap
+            ariaLabel="Repository minimap. Click to center the graph."
+            className="cursor-crosshair overflow-hidden rounded-xl border border-indigo-300 shadow-lg max-sm:!bottom-16 dark:!bg-slate-900"
+            style={{ width: 168, height: 104 }}
+            nodeColor={node => node.data.fileType === "tree" ? "#d97706" : "#6366f1"}
+            maskColor="var(--graph-minimap-mask)"
+            maskStrokeColor="#818cf8"
+            maskStrokeWidth={2}
+            onClick={(_, { x, y }) => {
+              const flow = flowRef.current;
+              if (flow) flow.setCenter(x, y, { zoom: flow.getZoom(), duration: motionDuration(200) });
+            }}
+          />
+        )}
       </ReactFlow>
     </div>
   );
