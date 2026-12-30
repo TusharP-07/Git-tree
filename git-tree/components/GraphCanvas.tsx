@@ -21,6 +21,7 @@ import type { Connection } from "@/lib/featureMap";
 import type { BusinessFocus } from "./BusinessLens";
 
 interface GraphCanvasProps {
+  initiallyExpanded?: boolean;
   project: string;
   nodes: Node<FileNodeData>[];
   edges: Edge[];
@@ -36,11 +37,11 @@ function motionDuration(ms: number) {
 
 const nodeTypes = { fileNode: FileNode };
 
-export default memo(function GraphCanvas({ project, nodes, edges, mode, onNodeClick, activeFeature = "all", businessFocus }: GraphCanvasProps) {
+export default memo(function GraphCanvas({ project, nodes, edges, mode, onNodeClick, activeFeature = "all", businessFocus, initiallyExpanded }: GraphCanvasProps) {
   const [toolsOpen, setToolsOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const mapLabel = mapOpen ? "Hide minimap" : "Show minimap";
-  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
+  const [expandedFolders, setExpandedFolders] = useState(() => new Set(initiallyExpanded ? nodes.filter(n => n.data.fileType === "tree").map(n => n.id) : []));
   const [hiddenExtensions, setHiddenExtensions] = useState<Set<string>>(new Set());
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [kind, setKind] = useState("all");

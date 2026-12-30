@@ -14,7 +14,9 @@ import SnapshotPanel from "@/components/SnapshotPanel";
 import ProjectContext from "@/components/ProjectContext";
 import type { BusinessFocus } from "@/components/BusinessLens";
 import RevisionComparison from "@/components/RevisionComparison";
-import { ListChecks, Maximize, Minimize, SlidersHorizontal } from "lucide-react";
+import ProjectOverview from "@/components/ProjectOverview";
+import { focusPaths, type Feature } from "@/lib/projectOverview";
+import { BookOpen, ListChecks, Maximize, Minimize, SlidersHorizontal } from "lucide-react";
 import { buildTreeGraph } from "@/lib/buildTree";
 import type { FileNodeData, GitTreeItem } from "@/types";
 import type { Connection, Profile } from "@/lib/featureMap";
@@ -127,6 +129,28 @@ function RepositoryWorkspace({ owner, repo, initialRef, after, selectionLabel, o
   const [dependencyRequested, setDependencyRequested] = useState(false);
   const [panelActivated, setPanelActivated] = useState(false);
   const [businessFeature, setBusinessFeature] = useState<{ name: string; paths: string[] }>();
+  const [overviewOpen, setOverviewOpen] = useState(true);
+  const [focus, setFocus] = useState<Feature | null>(null);
+  const treePaths = useMemo(() => graphs.tree?.nodes.filter(n => n.data.fileType === "blob").map(n => n.id) ?? [], [graphs.tree]);
+  const focusedTree = useMemo(() => {
+    if (!focus || !graphs.tree) return null;
+    const { direct, visible } = focusPaths(focus.paths);
+    const nodes = graphs.tree.nodes.filter(n => visible.has(n.id)).map(n =>
+      direct.has(n.id) ? { ...n, data: { ...n.data, businessMatch: true } } : n);
+    return { nodes, edges: graphs.tree.edges.filter(e => visible.has(e.source) && visible.has(e.target)) };
+  }, [focus, graphs.tree]);
+  function toggleOverview() {
+    if (mode === "tree" && overviewOpen) {
+      setOverviewOpen(false);
+      setFocus(null);
+    } else {
+      setBusinessOpen(false);
+      setBusinessFocus(null);
+      setMode("tree");
+
+      setOverviewOpen(true);
+    }
+  }
   const [businessOpen, setBusinessOpen] = useState(false);
   const [businessFocus, setBusinessFocus] = useState<BusinessFocus | null>(null);
   const dependencyPaths = useMemo(() => graphs.dependency?.nodes.map(node => node.id) ?? [], [graphs.dependency]);
@@ -227,6 +251,7 @@ function RepositoryWorkspace({ owner, repo, initialRef, after, selectionLabel, o
       </div>
       <div className="flex shrink-0 items-center gap-2 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 sm:px-5 [&_button]:flex [&_button]:min-h-10 [&_button]:items-center [&_button]:gap-2 [&_button]:rounded-lg [&_button]:px-3">
         <span className="mr-auto truncate">{repo} / {mode === "tree" ? "File tree" : "Dependencies"}</span>
+        <button type="button" aria-label="Project overview" aria-pressed={mode === "tree" && overviewOpen} onClick={toggleOverview} className="aria-pressed:bg-indigo-500/15 aria-pressed:text-indigo-600 dark:aria-pressed:text-indigo-300"><BookOpen size={16}/><span className="hidden sm:inline">Overview</span></button>
         <button type="button" aria-expanded={!compact} className="shrink-0 hover:bg-indigo-500/10"
           onClick={() => expanded ? setFullscreenControls(!fullscreenControls) : setCollapsed(!collapsed)}>
           <SlidersHorizontal size={16} />{compact ? "Show controls" : "Hide controls"}
@@ -243,13 +268,23 @@ function RepositoryWorkspace({ owner, repo, initialRef, after, selectionLabel, o
         {graph?.notice && <p className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-300/20 dark:bg-amber-400/10 dark:text-amber-100">{graph.notice}</p>}
         <div className="relative flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
         {businessOpen && graphs.dependency && <BusinessLens feature={businessFeature} key={contextGeneration} owner={owner} repo={repo} paths={dependencyPaths} edges={graphs.dependency.edges.filter(edge => edge.data.connection.imported)} onFocus={setBusinessFocus} onClose={() => { setBusinessOpen(false); setBusinessFocus(null); }} onFile={handleNodeClick} />}
-        <div className={`relative min-w-0 flex-1 ${compact || expanded ? "min-h-0" : "min-h-[32rem] lg:min-h-0"}`}>
+        <div className={`relative min-w-0 flex-1 ${compact || expanded || (overviewOpen && mode === "tree") ? "min-h-0" : "min-h-[32rem] lg:min-h-0"}`}>
+        {mode === "tree" && focusedTree && focus && <div className="flex h-full flex-col gap-2">
+          <div className="flex items-center justify-between gap-2 text-sm text-emerald-700 dark:text-emerald-300">
+            <span className="truncate">{focus.name} · {focus.paths.length} {focus.paths.length === 1 ? "file" : "files"}</span>
+            <button className="shrink-0 underline" onClick={() => setFocus(null)}>Show full tree</button>
+          </div>
+          <div className="relative min-h-0 flex-1">
+            <GraphCanvas project={owner + "/" + repo} key={JSON.stringify(focus.paths)} mode="tree" initiallyExpanded nodes={focusedTree.nodes} edges={focusedTree.edges} onNodeClick={handleNodeClick}/>
+          </div>
+        </div>}
         {(["tree", "dependency"] as const).map(view => {
           const loaded = graphs[view];
           if (!loaded) return null;
           // Preserve the tree viewport and explorer selection for this revision.
-          return <div key={view} inert={view !== mode}
-            className={view === mode ? "relative h-full motion-safe:animate-in motion-safe:fade-in duration-200" : "invisible pointer-events-none absolute inset-0 opacity-0"}>
+          const shown = view === mode && !(view === "tree" && focusedTree);
+          return <div key={view} inert={!shown}
+            className={shown ? "relative h-full motion-safe:animate-in motion-safe:fade-in duration-200" : "invisible pointer-events-none absolute inset-0 opacity-0"}>
             {view === "tree" ?
               <GraphCanvas project={owner + "/" + repo + (revision ? "@" + revision.slice(0, 12) : "")} nodes={loaded.nodes} edges={loaded.edges} mode="tree" onNodeClick={handleNodeClick} /> :
               <DependencyExplorer project={owner + "/" + repo + (revision ? "@" + revision.slice(0, 12) : "")} onRequirements={(name, paths) => { setBusinessFocus(null); setBusinessFeature({ name, paths }); setBusinessOpen(true); }} repo={repo} nodes={loaded.nodes} edges={loaded.edges} businessOpen={businessOpen}
@@ -257,6 +292,9 @@ function RepositoryWorkspace({ owner, repo, initialRef, after, selectionLabel, o
           </div>;
         })}
         </div>
+        {graphs.tree && revision && <ProjectOverview owner={owner} repo={repo} revision={revision}
+          paths={treePaths} open={overviewOpen && mode === "tree"} active={focus} onFocus={setFocus}
+          onClose={toggleOverview} onFile={handleNodeClick}/>}
         </div>
         
         {panelActivated && <SidePanel 
